@@ -61,6 +61,39 @@ pub(super) async fn transfer_folder(
         ensure_remote_cwd_writable(conn, to_cwd).await?;
     }
 
+    // The archive paths below write over whatever is there: ask first.
+    let (exists, is_dir, dest) = if to_remote {
+        let conn =
+            conn_ref(left, right, to_side).ok_or_else(|| not_connected(to_side))?;
+        let dest = join_remote(to_cwd, name);
+        let exists = conn.exists(&dest).await.map_err(|e| e.to_string())?;
+        (exists, exists && conn.list(&dest).await.is_ok(), dest)
+    } else {
+        let dest = PathBuf::from(to_cwd).join(name);
+        let exists = dest.symlink_metadata().is_ok();
+        (exists, dest.is_dir(), dest.display().to_string())
+    };
+    if exists && !is_dir {
+        return Err(format!("{dest} already exists and is not a folder"));
+    }
+    if exists {
+        let decision = ask_conflict(
+            conflicts,
+            events,
+            wake,
+            &mut ConflictPolicy::default(),
+            &mut 1,
+            ConflictKind::Directory,
+            name,
+            if from_remote { from_path } else { &dest },
+            if from_remote { &dest } else { from_path },
+        )
+        .await?;
+        if decision == ConflictAction::Keep {
+            return Ok(());
+        }
+    }
+
     let staging = std::env::temp_dir().join(format!(
         "terminus-sftp-folder-{}-{}-{}",
         std::process::id(),
