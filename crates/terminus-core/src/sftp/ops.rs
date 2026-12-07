@@ -1,3 +1,5 @@
+use russh_sftp::client::error::Error as SftpError;
+use russh_sftp::protocol::StatusCode;
 use std::future::Future;
 use std::pin::Pin;
 
@@ -218,10 +220,28 @@ impl SftpSession {
     /// Whether `path` exists on the remote.
     pub async fn exists(&self, path: &str) -> Result<bool> {
         let resolved = self.resolve(path)?;
-        match self.op("stat", self.inner.symlink_metadata(resolved)).await {
-            Ok(_) => Ok(true),
-            Err(Error::SshError(_)) | Err(Error::TimeoutError(_)) => Ok(false),
-            Err(err) => Err(err),
+        Ok(self.stat_if_present(&resolved).await?.is_some())
+    }
+
+    /// `lstat` of a resolved path; `None` only when the server says there is
+    /// no such file. Any other failure is an error, not an absence.
+    pub(super) async fn stat_if_present(
+        &self,
+        resolved: &str,
+    ) -> Result<Option<russh_sftp::client::fs::Metadata>> {
+        let stat = self.inner.symlink_metadata(resolved.to_string());
+        match timeout(self.timeout, stat).await {
+            Ok(Ok(metadata)) => Ok(Some(metadata)),
+            Ok(Err(SftpError::Status(status)))
+                if status.status_code == StatusCode::NoSuchFile =>
+            {
+                Ok(None)
+            }
+            Ok(Err(err)) => Err(Error::SshError(format!("sftp stat: {err}"))),
+            Err(_) => Err(Error::TimeoutError(format!(
+                "sftp stat timed out after {:?}",
+                self.timeout
+            ))),
         }
     }
 

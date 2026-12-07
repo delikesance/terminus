@@ -752,6 +752,10 @@ impl russh_sftp::server::Handler for FsSftp {
         pflags: OpenFlags,
         _attrs: FileAttributes,
     ) -> Result<Handle, Self::Error> {
+        // A name with "full-disk" refuses new temp files, as a full disk does.
+        if filename.contains("full-disk") && filename.contains("terminus-part-") {
+            return Err(StatusCode::Failure);
+        }
         let mapped = self.map_path(&filename)?;
         if let Some(parent) = mapped.parent() {
             let _ = fs::create_dir_all(parent);
@@ -870,6 +874,10 @@ impl russh_sftp::server::Handler for FsSftp {
         id: u32,
         path: String,
     ) -> Result<russh_sftp::protocol::Attrs, Self::Error> {
+        // "stat-fails" names a path the server cannot answer about.
+        if path.contains("stat-fails") {
+            return Err(StatusCode::Failure);
+        }
         let mapped = self.map_path(&path)?;
         let meta = fs::symlink_metadata(&mapped).map_err(|_| StatusCode::NoSuchFile)?;
         Ok(russh_sftp::protocol::Attrs {
