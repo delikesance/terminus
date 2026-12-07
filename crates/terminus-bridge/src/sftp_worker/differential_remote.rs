@@ -109,7 +109,7 @@ pub(super) async fn transfer_folder_differential_remote_to_remote(
                 total,
             },
         );
-        match action {
+        match guard_remote(action, to, &dest_root).await? {
             DiffAction::Skip { .. } => {}
             DiffAction::DownloadFile { relative } => {
                 let remote = join_rel_remote(from_path, &relative);

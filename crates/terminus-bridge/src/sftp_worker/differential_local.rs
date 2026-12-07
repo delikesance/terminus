@@ -38,7 +38,7 @@ pub(super) async fn transfer_folder_differential_to_local(
                 total,
             },
         );
-        match action {
+        match guard_local(action, local_root) {
             DiffAction::Skip { .. } => {}
             DiffAction::DownloadFile { relative } => {
                 let remote = join_rel_remote(remote_root, &relative);
