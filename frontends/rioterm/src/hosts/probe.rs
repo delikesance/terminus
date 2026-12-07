@@ -258,14 +258,21 @@ pub(super) async fn probe_and_store_os(
         return Ok(Some(os_id)); // still report so UI can refresh tabs
     }
 
-    let mut updated = host;
-    updated.os_id = Some(os_id.clone());
-    updated.updated_at = Utc::now();
-    store
-        .upsert_host(&updated)
-        .await
-        .map_err(|e| format!("Could not save os_id: {e}"))?;
+    store_os_id(store, host, &os_id).await?;
     Ok(Some(os_id))
+}
+
+/// Save what the probe found. Only that column is written: the row may have
+/// been edited or deleted while the probe was on the network.
+pub(super) async fn store_os_id(
+    store: &Store,
+    host: Host,
+    os_id: &str,
+) -> Result<(), String> {
+    store
+        .set_host_os_id(host.id, os_id)
+        .await
+        .map_err(|e| format!("Could not save os_id: {e}"))
 }
 
 /// Apply a non-empty detected `os_id` onto the in-memory host list.

@@ -43,6 +43,19 @@ impl Store {
         Ok(())
     }
 
+    /// Records the detected OS of a live host, leaving every other column
+    /// alone. `updated_at` is not bumped: each device probes for itself, and a
+    /// bump would let this copy of the row win over edits made elsewhere.
+    pub async fn set_host_os_id(&self, id: Uuid, os_id: &str) -> Result<()> {
+        sqlx::query("UPDATE hosts SET os_id = ? WHERE id = ? AND deleted_at IS NULL")
+            .bind(os_id)
+            .bind(id.to_string())
+            .execute(&self.pool)
+            .await
+            .map_err(|e| Error::DatabaseError(e.to_string()))?;
+        Ok(())
+    }
+
     pub async fn list_hosts(&self) -> Result<Vec<Host>> {
         let rows = sqlx::query("SELECT * FROM hosts WHERE deleted_at IS NULL")
             .fetch_all(&self.pool)
