@@ -25,6 +25,7 @@ docker run --rm --platform linux/amd64 --user "$CONTAINER_USER" \
     -e CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc \
     -e 'CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS=-C target-feature=+crt-static -C link-arg=-static' \
     -e "RUST_VERSION=$RUST_VERSION" \
+    -e "TERMINUS_HELPER_ONLY=${TERMINUS_HELPER_ONLY:-}" \
     -e "CARGO_PROFILE_RELEASE_LTO=${CARGO_PROFILE_RELEASE_LTO:-false}" \
     -e "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=${CARGO_PROFILE_RELEASE_CODEGEN_UNITS:-16}" \
     -e "CARGO_PROFILE_RELEASE_DEBUG=${CARGO_PROFILE_RELEASE_DEBUG:-0}" \
@@ -36,7 +37,9 @@ docker run --rm --platform linux/amd64 --user "$CONTAINER_USER" \
             echo "Linux release rejected: remote walk helper must be statically linked" >&2
             exit 1
         fi
-        cargo +"$RUST_VERSION" build --locked --release -p rioterm --features wgpu --target x86_64-unknown-linux-gnu
+        # The Windows release only needs the helper, to embed it.
+        [[ -n "$TERMINUS_HELPER_ONLY" ]] && exit 0
+        TERMINUS_REQUIRE_WALK=1 cargo +"$RUST_VERSION" build --locked --release -p rioterm --features wgpu --target x86_64-unknown-linux-gnu
         binary=/build/x86_64-unknown-linux-gnu/release/terminus
         python3 /work/scripts/check-linux-release.py "$binary"
         "$binary" --version

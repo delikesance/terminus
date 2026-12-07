@@ -67,6 +67,8 @@ jobs:
           test -s target/x86_64-unknown-linux-musl/release/terminus-walk
 
       - name: Test Terminus crates
+        env:
+          TERMINUS_REQUIRE_WALK: "1"
         run: >-
           cargo test --locked --no-fail-fast
           -p terminus-core -p terminus-bridge -p terminus-ui
