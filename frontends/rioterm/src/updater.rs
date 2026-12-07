@@ -256,14 +256,14 @@ pub fn launch_check(settings: UpdateSettings) -> bool {
         .with_timeout(LAUNCH_CHECK_TIMEOUT)
         .check(CURRENT_VERSION)
     {
-        Ok(Some(release)) => {
+        Ok(Some(release)) if release.serves(&plan) => {
             tracing::info!(version = %release.version, "update found at launch");
             if let Ok(mut slot) = LAUNCH_UPDATE.lock() {
                 *slot = Some(LaunchUpdate { release, plan });
             }
             true
         }
-        Ok(None) => false,
+        Ok(_) => false,
         Err(err) => {
             tracing::info!(%err, "launch update check skipped");
             false
@@ -675,6 +675,11 @@ impl Worker {
             },
         };
         let plan = terminus_update::plan(kind);
+        // Published without this platform's file (yet): nothing to offer.
+        if !release.serves(&plan) {
+            self.found = None;
+            return self.emit(UpdateState::UpToDate, manual);
+        }
         let can_install = client.can_install();
         let step = next_step(&plan, can_install, self.settings.auto_install);
         self.found = Some((release.clone(), plan.clone(), can_install));

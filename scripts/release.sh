@@ -145,6 +145,17 @@ if [[ "$BUILD_ONLY" == "0" ]]; then
     done
 fi
 
+# Windows installs update through their installer, so a published Windows build
+# needs both. Checked before the hour of building.
+if [[ "$LINUX_ONLY" == "0" && "$BUILD_ONLY" == "0" ]]; then
+    for tool in makensis wixl; do
+        if ! command -v "$tool" >/dev/null 2>&1; then
+            echo "release.sh: $tool not found; install it or pass --linux-only" >&2
+            exit 1
+        fi
+    done
+fi
+
 # Fat LTO (Cargo.toml [profile.release]) can sit in the final link for an
 # hour on constrained machines. Releases do not need it here; these env
 # overrides are the same knobs the removed GitHub Actions release flow used.
@@ -288,6 +299,18 @@ fi
 
 echo "=== Checksums ==="
 (cd "$DIST_DIR" && sha256sum "${UPLOAD[@]##*/}" > checksums.txt)
+
+# A release built in several runs keeps the checksums of what this run did not
+# rebuild. Failing to fetch them stops before anything is replaced.
+if [[ "$BUILD_ONLY" == "0" ]] && command -v gh >/dev/null 2>&1 \
+    && gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+    published="$(mktemp -d)"
+    gh release download "$TAG" --repo "$REPO" --pattern checksums.txt --dir "$published"
+    awk 'NR == FNR { rebuilt[$2]; print; next } !($2 in rebuilt)' \
+        "$DIST_DIR/checksums.txt" "$published/checksums.txt" > "$published/merged"
+    cp "$published/merged" "$DIST_DIR/checksums.txt"
+    rm -rf "$published"
+fi
 UPLOAD+=("$DIST_DIR/checksums.txt")
 
 if [[ "$BUILD_ONLY" == "1" ]]; then

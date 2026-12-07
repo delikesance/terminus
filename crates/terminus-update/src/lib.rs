@@ -368,6 +368,18 @@ impl Release {
             .ok_or_else(|| UpdateError::MissingAsset(name.to_string()))
     }
 
+    /// Whether this release holds the file `plan` would download.
+    pub fn serves(&self, plan: &UpdatePlan) -> bool {
+        match plan {
+            UpdatePlan::ReplaceBinary { asset, .. }
+            | UpdatePlan::RunInstaller { asset, .. }
+            | UpdatePlan::PackageFile { asset, .. } => {
+                self.asset(&self.asset_name(asset)).is_ok()
+            }
+            UpdatePlan::NixUpgrade | UpdatePlan::Manual { .. } => true,
+        }
+    }
+
     /// Resolve `{version}` in an asset name pattern.
     pub fn asset_name(&self, pattern: &str) -> String {
         pattern.replace("{version}", &self.version.to_string())
@@ -879,5 +891,29 @@ mod tests {
         assert!(require_secure("http://127.0.0.1:8080/x").is_ok());
         assert!(require_secure("http://evil.example/x").is_err());
         assert!(require_secure("http://127.0.0.1.evil.example/x").is_err());
+    }
+
+    #[test]
+    fn a_release_without_this_platforms_file_does_not_serve_it() {
+        let release = Release {
+            version: semver::Version::new(1, 2, 3),
+            tag: "v1.2.3".into(),
+            page_url: String::new(),
+            assets: [LINUX_TARBALL, "terminus_1.2.3_amd64.deb"]
+                .map(|name| Asset {
+                    name: name.into(),
+                    url: String::new(),
+                    size: 0,
+                })
+                .into(),
+        };
+        let exe = PathBuf::from("terminus");
+        let serves = |kind| release.serves(&plan(kind));
+        assert!(serves(InstallKind::LinuxTarball { exe: exe.clone() }));
+        assert!(!serves(InstallKind::WindowsSelf { exe }));
+        assert!(!serves(InstallKind::WindowsMsi));
+        assert!(!serves(InstallKind::Rpm));
+        assert!(serves(InstallKind::NixProfile));
+        assert!(serves(InstallKind::Dev));
     }
 }
