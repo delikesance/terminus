@@ -148,7 +148,8 @@ fi
 # Windows installs update through their installer, so a published Windows build
 # needs both. Checked before the hour of building.
 if [[ "$LINUX_ONLY" == "0" && "$BUILD_ONLY" == "0" ]]; then
-    for tool in makensis wixl; do
+    # msibuild fixes the codepage without which Windows rejects the MSI.
+    for tool in makensis wixl msibuild; do
         if ! command -v "$tool" >/dev/null 2>&1; then
             echo "release.sh: $tool not found; install it or pass --linux-only" >&2
             exit 1
@@ -304,12 +305,18 @@ echo "=== Checksums ==="
 # rebuild. Failing to fetch them stops before anything is replaced.
 if [[ "$BUILD_ONLY" == "0" ]] && command -v gh >/dev/null 2>&1 \
     && gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
-    published="$(mktemp -d)"
-    gh release download "$TAG" --repo "$REPO" --pattern checksums.txt --dir "$published"
-    awk 'NR == FNR { rebuilt[$2]; print; next } !($2 in rebuilt)' \
-        "$DIST_DIR/checksums.txt" "$published/checksums.txt" > "$published/merged"
-    cp "$published/merged" "$DIST_DIR/checksums.txt"
-    rm -rf "$published"
+    assets="$(gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name')"
+    if grep -qx checksums.txt <<< "$assets"; then
+        published="$(mktemp -d)"
+        gh release download "$TAG" --repo "$REPO" --pattern checksums.txt --dir "$published"
+        awk 'NR == FNR { rebuilt[$2]; print; next } !($2 in rebuilt)' \
+            "$DIST_DIR/checksums.txt" "$published/checksums.txt" > "$published/merged"
+        cp "$published/merged" "$DIST_DIR/checksums.txt"
+        rm -rf "$published"
+    else
+        echo "release.sh: $TAG has no checksums.txt (interrupted upload?):" >&2
+        echo "  only the files of this run get one; rebuild the other platform too." >&2
+    fi
 fi
 UPLOAD+=("$DIST_DIR/checksums.txt")
 

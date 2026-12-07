@@ -28,7 +28,7 @@ while [ $# -gt 0 ]; do
     case "$1" in -p) format=$2 ;; -t) dist=$2 ;; esac
     shift
 done
-case "$format" in deb) echo p >"$dist/terminus_1.2.3.deb" ;; rpm) echo p >"$dist/terminus-1.2.3.rpm" ;; esac
+case "$format" in deb) echo p >"$dist/terminus_1.2.3_amd64.deb" ;; rpm) echo p >"$dist/terminus-1.2.3-1.x86_64.rpm" ;; esac
 STUB
 stub cargo <<'STUB'
 #!/bin/sh
@@ -43,12 +43,15 @@ stub wixl <<'STUB'
 #!/bin/sh
 while [ $# -gt 0 ]; do [ "$1" = -o ] && echo msi >"$2"; shift; done
 STUB
+printf '#!/bin/sh\n' | stub msibuild
 # `gh`: a release is the directory of its assets.
 stub gh <<STUB
 #!/usr/bin/env bash
 published="$published"
 case "\$2" in
-    view) [[ -f "\$published/checksums.txt" ]] || exit 1 ;;
+    view)
+        [[ -n "\$(ls "\$published")" ]] || exit 1
+        if [[ " \$* " == *" --json "* ]]; then ls "\$published"; fi ;;
     download)
         while [[ \$# -gt 0 ]]; do [[ "\$1" == --dir ]] && dir="\$2"; shift; done
         cp "\$published/checksums.txt" "\$dir/" ;;
@@ -79,11 +82,17 @@ fail() {
 release --linux-only || fail "the Linux release did not publish"
 release --windows-only --replace || fail "adding Windows did not publish"
 (cd "$published" && sha256sum --check --quiet checksums.txt) || fail "checksums do not verify"
-for name in terminus-linux-x86_64.tar.gz terminus_1.2.3.deb terminus-1.2.3.rpm \
+for name in terminus-linux-x86_64.tar.gz terminus_1.2.3_amd64.deb terminus-1.2.3-1.x86_64.rpm \
     terminus-windows-x86_64.zip terminus-setup-x86_64.exe terminus-x86_64.msi; do
     [[ "$(grep -c " $name\$" "$published/checksums.txt")" == 1 ]] ||
         fail "checksums.txt does not list $name once"
 done
+
+# An upload cut short before checksums.txt can still be completed.
+rm "$published/checksums.txt"
+release --linux-only --replace || fail "a release without checksums.txt is stuck"
+grep -q ' terminus-linux-x86_64.tar.gz$' "$published/checksums.txt" ||
+    fail "the rerun published no checksums"
 
 # Everything the system has, except makensis.
 mkdir "$work/sys"
