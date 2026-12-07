@@ -5,6 +5,7 @@
 //! the path it wrote.
 
 use super::clipboard::paste_bytes;
+use super::upload_stdin::send_file;
 use super::Screen;
 use crate::event::Msg;
 use crate::ssh_secrets::{launch_secrets, SecretFiles};
@@ -124,7 +125,7 @@ fn reported_path(path: String) -> Result<String, String> {
 fn run_upload(
     ssh: &SshUpload,
     remote_command: &str,
-    mut input: impl Read,
+    input: impl Read,
 ) -> Result<String, String> {
     let args = upload_args(ssh.tab_args.clone(), remote_command);
     // Same cleanup as a tab: the askpass / key files go once ssh is done.
@@ -146,10 +147,7 @@ fn run_upload(
     let mut child = cmd
         .spawn()
         .map_err(|err| format!("{}: {err}", ssh.program))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        // A failed copy means ssh already exited: its stderr says why.
-        let _ = std::io::copy(&mut input, &mut stdin);
-    }
+    send_file(input, &mut child)?;
     let output = child
         .wait_with_output()
         .map_err(|err| format!("{}: {err}", ssh.program))?;

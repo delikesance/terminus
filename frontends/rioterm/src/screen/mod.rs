@@ -32,6 +32,7 @@ mod sftp;
 mod shell;
 pub mod touch;
 mod tunnels;
+mod upload_stdin;
 mod workspace;
 
 use crate::bindings::MouseBinding;
