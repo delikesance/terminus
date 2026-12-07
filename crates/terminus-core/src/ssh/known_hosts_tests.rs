@@ -99,3 +99,59 @@ fn preferred_host_key_algorithms_put_known_types_first() {
         russh::Preferred::DEFAULT.key.to_vec()
     );
 }
+
+fn write(tag: &str, contents: &[u8]) -> KnownHosts {
+    let kh = temp_known_hosts(tag);
+    std::fs::write(kh.path(), contents).unwrap();
+    kh
+}
+
+fn keys(kh: &KnownHosts, host: &str) -> Vec<String> {
+    kh.lookup(host, 22).into_iter().map(|e| e.key).collect()
+}
+
+#[test]
+fn host_names_match_whatever_their_case() {
+    let kh = write("case", b"example.com ssh-ed25519 KEY\n");
+    assert_eq!(keys(&kh, "Example.COM"), ["KEY"]);
+    // `ssh-keygen -H` hashes the lowercased name.
+    let hashed = write(
+        "case-hashed",
+        b"|1|Bo57nr5sulZwOhqnzRIAeEOVSHc=|XzhJQGRrF4yLCnrFamfaJgAyXlE= ssh-ed25519 K\n",
+    );
+    assert_eq!(keys(&hashed, "Example.com"), ["K"]);
+}
+
+#[test]
+fn a_stray_byte_does_not_forget_every_host() {
+    let kh = write("utf8", b"# caf\xe9\nexample.com ssh-ed25519 KEY\n");
+    assert_eq!(keys(&kh, "example.com"), ["KEY"]);
+}
+
+#[test]
+fn wildcards_and_negations_match_like_openssh() {
+    let kh = write("glob", b"*.example.com,!bad.example.com ssh-ed25519 KEY\n");
+    assert_eq!(keys(&kh, "a.example.com"), ["KEY"]);
+    assert!(keys(&kh, "bad.example.com").is_empty());
+    assert!(keys(&kh, "example.org").is_empty());
+}
+
+#[test]
+fn a_revoked_key_is_refused() {
+    let kh = write("revoked", b"@revoked *.example.com ssh-ed25519 BAD\n");
+    assert!(kh.refusal("a.example.com", 22, "BAD").is_some());
+    assert!(kh.refusal("a.example.com", 22, "GOOD").is_none());
+    assert!(kh.refusal("example.org", 22, "BAD").is_none());
+}
+
+#[test]
+fn an_unreadable_file_refuses_rather_than_forgets() {
+    let kh = temp_known_hosts("unreadable");
+    assert!(
+        kh.refusal("example.com", 22, "KEY").is_none(),
+        "no file yet"
+    );
+    std::fs::create_dir_all(kh.path()).unwrap();
+    assert!(kh.refusal("example.com", 22, "KEY").is_some());
+    std::fs::remove_dir(kh.path()).unwrap();
+}

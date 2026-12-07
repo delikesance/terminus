@@ -14,6 +14,7 @@ use std::time::Duration;
 mod auth;
 mod handler;
 mod known_hosts;
+mod known_hosts_match;
 mod options;
 mod probe;
 mod session;

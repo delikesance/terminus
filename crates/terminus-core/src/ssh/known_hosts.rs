@@ -1,3 +1,4 @@
+use super::known_hosts_match::matching;
 use crate::error::{Error, Result};
 use std::path::{Path, PathBuf};
 use tracing::info;
@@ -124,18 +125,25 @@ pub struct KnownHostEntry {
 #[derive(Debug, Clone)]
 pub struct KnownHosts {
     path: PathBuf,
+    /// The system-wide file, read after `path` and never written.
+    global: Option<PathBuf>,
 }
 
 impl Default for KnownHosts {
     fn default() -> Self {
-        Self::at(default_known_hosts_path())
+        let mut known = Self::at(default_known_hosts_path());
+        known.global = Some(PathBuf::from("/etc/ssh/ssh_known_hosts"));
+        known
     }
 }
 
 impl KnownHosts {
     /// Uses `path` as the backing file (it need not exist yet).
     pub fn at(path: impl Into<PathBuf>) -> Self {
-        Self { path: path.into() }
+        Self {
+            path: path.into(),
+            global: None,
+        }
     }
 
     /// The backing file path.
@@ -153,39 +161,47 @@ impl KnownHosts {
         }
     }
 
+    /// Why `key` (base64 body) must not be trusted for `host:port`, whatever
+    /// the policy says: it is revoked, or what is recorded cannot be read.
+    pub(super) fn refusal(&self, host: &str, port: u16, key: &str) -> Option<String> {
+        let name = Self::entry_name(host, port);
+        for path in self.files() {
+            let lines = match matching(path, &name) {
+                Ok(lines) => lines,
+                // As OpenSSH, carry on without a system file we cannot read.
+                Err(_) if path != self.path => continue,
+                Err(err) => {
+                    return Some(format!("cannot read {}: {err}", path.display()))
+                }
+            };
+
+            let revoked = lines
+                .iter()
+                .any(|l| l.marker.as_deref() == Some("@revoked") && l.key == key);
+            if revoked {
+                return Some(format!("this key is revoked in {}", path.display()));
+            }
+        }
+        None
+    }
+
+    fn files(&self) -> impl Iterator<Item = &Path> {
+        std::iter::once(self.path.as_path()).chain(self.global.as_deref())
+    }
+
     /// Looks up every key recorded for `host:port`.
     pub fn lookup(&self, host: &str, port: u16) -> Vec<KnownHostEntry> {
         let name = Self::entry_name(host, port);
-        let Ok(contents) = std::fs::read_to_string(&self.path) else {
-            return Vec::new();
-        };
-        let mut found = Vec::new();
-        for line in contents.lines() {
-            let line = line.trim();
-            // `@revoked` / `@cert-authority` markers are not plain trust
-            // entries; never treat their keys as the host's key.
-            if line.is_empty() || line.starts_with('#') || line.starts_with('@') {
-                continue;
-            }
-            let mut fields = line.split_whitespace();
-            let (Some(hosts), Some(algorithm), Some(key)) =
-                (fields.next(), fields.next(), fields.next())
-            else {
-                continue;
-            };
-            let matches = if hosts.starts_with("|1|") {
-                hashed_host_matches(hosts, &name)
-            } else {
-                hosts.split(',').any(|h| h.trim() == name)
-            };
-            if matches {
-                found.push(KnownHostEntry {
-                    algorithm: algorithm.to_string(),
-                    key: key.to_string(),
-                });
-            }
-        }
-        found
+        self.files()
+            .filter_map(|path| matching(path, &name).ok())
+            .flatten()
+            // `@revoked` / `@cert-authority` keys are never the host's key.
+            .filter(|line| line.marker.is_none())
+            .map(|line| KnownHostEntry {
+                algorithm: line.algorithm,
+                key: line.key,
+            })
+            .collect()
     }
 
     /// Appends `key` for `host:port`, creating `~/.ssh` and the file when
@@ -229,26 +245,6 @@ impl KnownHosts {
         info!(host = %name, algorithm, "recorded host key in known_hosts");
         Ok(())
     }
-}
-
-/// `|1|<salt>|<hash>` entry (OpenSSH `HashKnownHosts`): the hash is
-/// HMAC-SHA1 of the entry name keyed with the salt, both base64.
-fn hashed_host_matches(field: &str, name: &str) -> bool {
-    use base64::Engine as _;
-    use hmac::{Hmac, Mac};
-    let mut parts = field.trim_start_matches("|1|").splitn(2, '|');
-    let (Some(salt), Some(hash)) = (parts.next(), parts.next()) else {
-        return false;
-    };
-    let b64 = base64::engine::general_purpose::STANDARD;
-    let (Ok(salt), Ok(hash)) = (b64.decode(salt), b64.decode(hash)) else {
-        return false;
-    };
-    let Ok(mut mac) = Hmac::<sha1::Sha1>::new_from_slice(&salt) else {
-        return false;
-    };
-    mac.update(name.as_bytes());
-    mac.verify_slice(&hash).is_ok()
 }
 
 /// Host-key algorithms to offer, those already recorded for the host first.
