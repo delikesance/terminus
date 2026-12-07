@@ -149,19 +149,24 @@ pub enum SshEvent {
     Closed,
 }
 
-/// Run one step of setting a connection up, within `connect_timeout`: a server
-/// can finish the handshake and then stop answering.
+/// Authentication may rightly be slow (PAM, a directory, a KDC), so it gets
+/// this many times the connect budget.
+pub(super) const AUTH_BUDGET_FACTOR: u32 = 4;
+
+/// Run one step of setting a connection up, within `budget`: a server can
+/// finish the handshake and then stop answering.
 pub(super) async fn within_budget<T>(
     opts: &SshConnectOptions,
     step: &str,
+    budget: Duration,
     work: impl std::future::Future<Output = crate::error::Result<T>>,
 ) -> crate::error::Result<T> {
-    tokio::time::timeout(opts.connect_timeout, work)
+    tokio::time::timeout(budget, work)
         .await
         .unwrap_or_else(|_| {
             Err(crate::error::Error::TimeoutError(format!(
-                "SSH {step} with {}:{} timed out after {:?}",
-                opts.hostname, opts.port, opts.connect_timeout
+                "SSH {step} with {}:{} timed out after {budget:?}",
+                opts.hostname, opts.port
             )))
         })
 }

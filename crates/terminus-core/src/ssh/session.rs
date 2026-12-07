@@ -6,7 +6,7 @@ use tracing::{debug, info};
 
 use super::auth::authenticate;
 use super::handler::{host_key_aware_error, ClientHandler};
-use super::options::{client_config, within_budget};
+use super::options::{client_config, within_budget, AUTH_BUDGET_FACTOR};
 use super::sftp_conn::open_sftp_on_handle;
 use super::{HostKeyOutcome, SshConnectOptions, SshEvent, SshPty};
 use crate::error::{Error, Result};
@@ -52,14 +52,16 @@ impl SshSession {
         };
 
         let login = authenticate(&mut handle, &opts.hostname, opts.port, &opts.auth);
-        within_budget(opts, "authentication", login).await?;
+        let budget = opts.connect_timeout * AUTH_BUDGET_FACTOR;
+        within_budget(opts, "authentication", budget, login).await?;
         let open = async {
             handle
                 .channel_open_session()
                 .await
                 .map_err(|e| Error::SshError(format!("cannot open session channel: {e}")))
         };
-        let channel = within_budget(opts, "channel open", open).await?;
+        let channel =
+            within_budget(opts, "channel open", opts.connect_timeout, open).await?;
 
         info!(host = %opts.hostname, port = opts.port, user = %opts.auth.username, "SSH session established");
 

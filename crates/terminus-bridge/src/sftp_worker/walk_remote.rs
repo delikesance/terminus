@@ -210,10 +210,10 @@ pub(super) async fn remote_walk_hash(
         shell_quote(root),
         shell_quote(&list_path)
     );
-    let (code, stdout, stderr) = conn.exec(&cmd).await.map_err(|e| e.to_string())?;
-    let _ = conn
-        .exec(&format!("rm -f -- {}", shell_quote(&list_path)))
-        .await;
+    let hashed = conn.exec(&cmd).await;
+    // Over SFTP: another command would be cancelled along with this one.
+    let _ = conn.remove(&list_path).await;
+    let (code, stdout, stderr) = hashed.map_err(|e| e.to_string())?;
     if code != 0 {
         return Err(format!(
             "remote walk hash failed: {}",

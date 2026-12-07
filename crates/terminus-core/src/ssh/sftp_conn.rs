@@ -5,7 +5,7 @@ use tracing::info;
 
 use super::auth::authenticate;
 use super::handler::{host_key_aware_error, ClientHandler};
-use super::options::{client_config, within_budget};
+use super::options::{client_config, within_budget, AUTH_BUDGET_FACTOR};
 use super::SshConnectOptions;
 use crate::error::{Error, Result};
 
@@ -53,16 +53,21 @@ impl SftpConnection {
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         let mut code = None;
+        // One ticker for the whole command: output must not postpone the check.
+        let mut ticker = tokio::time::interval(CANCEL_POLL);
         loop {
             let msg = tokio::select! {
-                msg = channel.wait() => msg,
-                () = tokio::time::sleep(CANCEL_POLL) => {
+                biased;
+                _ = ticker.tick() => {
                     if let Err(err) = self.session.check_cancel() {
+                        // Not every server honours the signal.
+                        let _ = channel.signal(russh::Sig::TERM).await;
                         let _ = channel.close().await;
                         return Err(err);
                     }
                     continue;
                 }
+                msg = channel.wait() => msg,
             };
             let Some(msg) = msg else {
                 break;
@@ -147,9 +152,10 @@ pub async fn connect_sftp(opts: &SshConnectOptions) -> Result<SftpConnection> {
     };
 
     let login = authenticate(&mut handle, &opts.hostname, opts.port, &opts.auth);
-    within_budget(opts, "authentication", login).await?;
+    let budget = opts.connect_timeout * AUTH_BUDGET_FACTOR;
+    within_budget(opts, "authentication", budget, login).await?;
     let sftp = open_sftp_on_handle(&handle);
-    let session = within_budget(opts, "SFTP start", sftp).await?;
+    let session = within_budget(opts, "SFTP start", opts.connect_timeout, sftp).await?;
     info!(
         host = %opts.hostname,
         port = opts.port,
@@ -173,6 +179,7 @@ pub async fn detect_remote_os(opts: &SshConnectOptions) -> Result<String> {
 
     let conn = connect_sftp(opts).await?;
     let probe = conn.exec(REMOTE_OS_PROBE_SCRIPT);
-    let (_code, stdout, _stderr) = within_budget(opts, "OS probe", probe).await?;
+    let (_code, stdout, _stderr) =
+        within_budget(opts, "OS probe", opts.connect_timeout, probe).await?;
     Ok(parse_remote_os_probe(&String::from_utf8_lossy(&stdout)))
 }

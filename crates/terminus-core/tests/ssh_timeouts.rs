@@ -48,14 +48,22 @@ impl russh::server::Handler for Silent {
         Ok(())
     }
 
-    /// Accepted, then neither output nor exit status.
+    /// Accepted, then never an exit status; `chatty` keeps writing meanwhile.
     async fn exec_request(
         &mut self,
         id: ChannelId,
-        _: &[u8],
+        command: &[u8],
         session: &mut Session,
     ) -> Result<(), Self::Error> {
         let _ = session.channel_success(id);
+        if command == b"chatty" {
+            let handle = session.handle();
+            tokio::spawn(async move {
+                while handle.data(id, vec![b'.']).await.is_ok() {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            });
+        }
         Ok(())
     }
 }
@@ -114,8 +122,7 @@ async fn authentication_that_never_answers_times_out() {
     assert!(error.to_string().contains("timed out"), "{error}");
 }
 
-#[tokio::test]
-async fn cancelling_ends_a_command_that_never_finishes() {
+async fn cancelled_exec(command: &str) {
     let dir = tempfile::tempdir().unwrap();
     let opts = options(serve(true).await, dir.path());
     let mut conn = connect_sftp(&opts).await.unwrap();
@@ -128,7 +135,19 @@ async fn cancelling_ends_a_command_that_never_finishes() {
         tokio::time::sleep(Duration::from_millis(300)).await;
         canceller.cancel();
     });
-    let outcome =
-        tokio::time::timeout(Duration::from_secs(5), conn.exec("sleep for ever")).await;
-    assert!(outcome.expect("still waiting").is_err());
+    let outcome = tokio::time::timeout(Duration::from_secs(5), conn.exec(command)).await;
+    assert!(matches!(
+        outcome.expect("still waiting"),
+        Err(terminus_core::Error::Cancelled)
+    ));
+}
+
+#[tokio::test]
+async fn cancelling_ends_a_command_that_never_finishes() {
+    cancelled_exec("silent").await;
+}
+
+#[tokio::test]
+async fn cancelling_ends_a_command_that_keeps_writing() {
+    cancelled_exec("chatty").await;
 }

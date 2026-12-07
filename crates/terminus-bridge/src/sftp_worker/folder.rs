@@ -303,8 +303,9 @@ pub(super) async fn transfer_folder_remote_to_remote_via_archive(
     let remote_in = join_tmp(&to_session.env.tmp, &remote_name);
     transfer_upload(to, &local, &remote_in, events, wake).await?;
     let script = archive_extract_script(to_cwd, &remote_in, &to_session);
-    let (code, _stdout, stderr) = to.exec(&script).await.map_err(|e| e.to_string())?;
+    let extracted = to.exec(&script).await;
     let _ = to.remove(&remote_in).await;
+    let (code, _stdout, stderr) = extracted.map_err(|e| e.to_string())?;
     if code != 0 {
         return Err(format!(
             "remote archive extract failed (exit {code}): {}",
