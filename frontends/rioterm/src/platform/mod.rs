@@ -48,8 +48,9 @@ fn ansi_c_quote(s: &str) -> String {
     let mut quoted = String::from("$'");
     for c in s.chars() {
         match c {
-            '\\' | '\'' => quoted.extend(['\\', c]),
-            c if c.is_control() => {
+            // Quotes and backslashes too: a shell without `$'...'` must find
+            // nothing that closes the string. `!` is history expansion.
+            c if c.is_control() || matches!(c, '\\' | '\'' | '!') => {
                 let mut utf8 = [0; 4];
                 for byte in c.encode_utf8(&mut utf8).bytes() {
                     quoted.push_str(&format!("\\x{byte:02x}"));
@@ -117,5 +118,28 @@ mod tests {
             .output()
             .unwrap();
         assert_eq!(String::from_utf8_lossy(&out.stdout), name);
+    }
+
+    /// A shell without `$'...'` reads an ordinary quoted string: nothing in the
+    /// name may close it, and interactive shells must see no `!`.
+    #[cfg(unix)]
+    #[test]
+    fn nothing_in_a_name_can_close_the_quotes() {
+        let name = "x\u{7f}'; touch pwned; ' !! \\";
+        let escaped = shell_escape(name);
+        let inside = &escaped[2..escaped.len() - 1];
+        assert!(!inside.contains(['\'', '!']), "{escaped}");
+        let run = |shell: &str| {
+            let out = std::process::Command::new(shell)
+                .args(["-c", &format!("printf %s {escaped}")])
+                .output()
+                .unwrap();
+            (
+                out.status.success(),
+                String::from_utf8_lossy(&out.stdout).into_owned(),
+            )
+        };
+        assert_eq!(run("bash"), (true, name.to_string()));
+        assert!(run("sh").0, "{escaped}");
     }
 }
