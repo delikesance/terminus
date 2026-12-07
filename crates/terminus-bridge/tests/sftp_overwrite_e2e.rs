@@ -85,3 +85,26 @@ fn overwriting_replaces_same_names_and_keeps_the_rest() {
     assert_eq!(read("dst/proj/a"), "new");
     assert_eq!(read("dst/proj/extra"), "mine");
 }
+
+#[test]
+fn a_file_in_the_way_is_an_error_not_a_folder_question() {
+    let root = tree("file-in-the-way");
+    std::fs::remove_dir_all(root.join("dst/proj")).unwrap();
+    std::fs::write(root.join("dst/proj"), "a file").unwrap();
+    let driver = SessionDriver::local_dual(root.join("src"), root.join("dst"));
+    driver.worker.send(SftpCommand::TransferFolder {
+        from_side: SftpSide::Left,
+        from_path: root.join("src/proj").to_string_lossy().into_owned(),
+        to_side: SftpSide::Right,
+        to_cwd: root.join("dst").to_string_lossy().into_owned(),
+        name: "proj".into(),
+    });
+    let event = sftp_e2e_support::wait_event(&driver.worker, |e| {
+        matches!(e, SftpEvent::Conflict { .. } | SftpEvent::Failed(_))
+    });
+    assert!(matches!(event, SftpEvent::Failed(_)), "{event:?}");
+    assert_eq!(
+        std::fs::read_to_string(root.join("dst/proj")).unwrap(),
+        "a file"
+    );
+}
