@@ -209,8 +209,8 @@ pub fn fingerprint_from_public_openssh(public_key: &str) -> String {
             return fingerprint_of(&pk);
         }
     }
-    if trimmed.len() > 28 {
-        format!("{}…", &trimmed[..28])
+    if trimmed.chars().count() > 28 {
+        format!("{}…", trimmed.chars().take(28).collect::<String>())
     } else if trimmed.is_empty() {
         "no public key".into()
     } else {
@@ -221,6 +221,13 @@ pub fn fingerprint_from_public_openssh(public_key: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unreadable_public_key_is_shortened_between_characters() {
+        let key = format!("a{}", "é".repeat(40));
+        let label = fingerprint_from_public_openssh(&key);
+        assert_eq!(label, format!("a{}…", "é".repeat(27)));
+    }
 
     #[test]
     fn generate_roundtrips_through_decode_secret_key() {
