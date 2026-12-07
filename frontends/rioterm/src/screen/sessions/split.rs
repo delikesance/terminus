@@ -46,9 +46,8 @@ impl Screen<'_> {
             return;
         };
 
-        let route_id = self.context_manager.current().route_id;
         let retry = || super::super::launch_secrets::Launch::Split {
-            route_id,
+            host_id: id.clone(),
             down: split_down,
         };
         if self.await_secrets(&[&id], retry) {

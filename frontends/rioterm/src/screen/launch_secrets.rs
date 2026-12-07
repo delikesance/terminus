@@ -12,9 +12,9 @@ pub(super) enum Launch {
     OpenHost(String),
     AddSession(String),
     NewTab(String),
-    /// Split pane `route_id`, if it still has the focus.
+    /// Split the focused pane, if it is still on that host.
     Split {
-        route_id: usize,
+        host_id: String,
         down: bool,
     },
     Reconnect(usize),
@@ -26,8 +26,40 @@ pub(super) enum Launch {
 
 type Answer = Result<SftpAuth, String>;
 
+/// A host's secret: still asked for, or already answered.
+enum Slot<R> {
+    Asked(R),
+    Answered(Answer),
+}
+
+/// What an action on `ids` waits for, given the answers already `ready`; empty
+/// when nothing has to be asked. `ask` returns `None` for a host needing none.
+fn plan<R>(
+    ids: &[&str],
+    ready: &[(String, Answer)],
+    mut ask: impl FnMut(&str) -> Option<R>,
+) -> Vec<(String, Slot<R>)> {
+    let mut slots: Vec<(String, Slot<R>)> = Vec::new();
+    let mut asked = false;
+    for &id in ids {
+        if slots.iter().any(|(h, _)| h == id) {
+            continue;
+        }
+        if let Some((_, answer)) = ready.iter().find(|(h, _)| h == id) {
+            slots.push((id.to_string(), Slot::Answered(answer.clone())));
+        } else if let Some(request) = ask(id) {
+            slots.push((id.to_string(), Slot::Asked(request)));
+            asked = true;
+        }
+    }
+    if !asked {
+        slots.clear();
+    }
+    slots
+}
+
 struct Waiting {
-    requests: Vec<(String, SecretRequest, Option<Answer>)>,
+    requests: Vec<(String, Slot<SecretRequest>)>,
     launch: Launch,
 }
 
@@ -52,19 +84,10 @@ impl Screen<'_> {
         ids: &[&str],
         launch: impl FnOnce() -> Launch,
     ) -> bool {
-        let mut requests: Vec<(String, SecretRequest, Option<Answer>)> = Vec::new();
-        for &id in ids {
-            let asked = requests.iter().any(|(h, ..)| h == id);
-            if asked || self.launches.answer(id).is_some() {
-                continue;
-            }
-            let Some(host) = self.host_row(id) else {
-                continue;
-            };
-            if let Some(request) = self.host_store.request_secret(host) {
-                requests.push((id.to_string(), request, None));
-            }
-        }
+        let requests = plan(ids, &self.launches.ready, |id| {
+            self.host_row(id)
+                .and_then(|host| self.host_store.request_secret(host))
+        });
         if requests.is_empty() {
             return false;
         }
@@ -103,12 +126,15 @@ impl Screen<'_> {
         let mut index = 0;
         while index < self.launches.waiting.len() {
             let waiting = &mut self.launches.waiting[index];
-            for (_, request, answer) in &mut waiting.requests {
-                if answer.is_none() {
-                    *answer = request.poll();
+            for (_, slot) in &mut waiting.requests {
+                if let Slot::Asked(request) = slot {
+                    if let Some(answer) = request.poll() {
+                        *slot = Slot::Answered(answer);
+                    }
                 }
             }
-            if waiting.requests.iter().all(|(.., a)| a.is_some()) {
+            let answered = |(_, s): &(_, _)| matches!(s, Slot::Answered(_));
+            if waiting.requests.iter().all(answered) {
                 due.push(self.launches.waiting.remove(index));
             } else {
                 index += 1;
@@ -118,7 +144,10 @@ impl Screen<'_> {
         for Waiting { requests, launch } in due {
             self.launches.ready = requests
                 .into_iter()
-                .filter_map(|(id, _, answer)| Some((id, answer?)))
+                .filter_map(|(id, slot)| match slot {
+                    Slot::Answered(answer) => Some((id, answer)),
+                    Slot::Asked(_) => None,
+                })
                 .collect();
             self.run_launch(launch, clipboard);
             self.launches.ready.clear();
@@ -135,8 +164,8 @@ impl Screen<'_> {
                 self.chrome.panel.error = self.add_host_session(&id, clipboard).err();
             }
             Launch::NewTab(id) => self.create_tab_for(id, clipboard),
-            Launch::Split { route_id, down } => {
-                if self.context_manager.current().route_id == route_id {
+            Launch::Split { host_id, down } => {
+                if self.context_manager.current().host_id.as_deref() == Some(&host_id) {
                     self.split_focused(down);
                 }
             }
@@ -153,5 +182,28 @@ impl Screen<'_> {
             Launch::Restore(saved) => self.open_saved_tabs(saved, clipboard),
         }
         self.mark_dirty();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A group that gained a host while waiting must not ask for each half in
+    /// turn for ever: the next wait keeps what is already known.
+    #[test]
+    fn asking_for_a_newcomer_keeps_the_answers_already_known() {
+        let ready = vec![("a".to_string(), Ok(Default::default()))];
+        let slots = plan(&["a", "c"], &ready, |_| Some(()));
+        let ids: Vec<&str> = slots.iter().map(|(h, _)| h.as_str()).collect();
+        assert_eq!(ids, ["a", "c"]);
+        assert!(matches!(slots[0].1, Slot::Answered(_)));
+        assert!(matches!(slots[1].1, Slot::Asked(())));
+    }
+
+    #[test]
+    fn nothing_to_ask_means_nothing_to_wait_for() {
+        let ready = vec![("a".to_string(), Ok(Default::default()))];
+        assert!(plan(&["a", "local"], &ready, |_| None::<()>).is_empty());
     }
 }
