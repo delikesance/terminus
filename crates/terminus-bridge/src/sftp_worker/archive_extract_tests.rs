@@ -104,3 +104,43 @@ fn a_well_formed_archive_is_unpacked_over_existing_files() {
     extract_local_archive(&zip, &dest, "proj", ArchiveKind::Zip).unwrap();
     assert_eq!(std::fs::read_to_string(dest.join("proj/c")).unwrap(), "x");
 }
+
+/// `\` is part of a file name on Unix: `proj\x` would land beside the folder.
+#[cfg(unix)]
+#[test]
+fn a_backslash_does_not_count_as_a_separator_on_unix() {
+    let dir = scratch("backslash");
+    let archive = dir.join("a.zip");
+    zip_of(&archive, &["proj/ok", "proj\\.bashrc"]);
+    assert_refused(&dir, &archive, ArchiveKind::Zip, "proj\\.bashrc");
+    zip_of(&archive, &["proj/a\\b"]);
+    let dest = dir.join("dest");
+    extract_local_archive(&archive, &dest, "proj", ArchiveKind::Zip).unwrap();
+    assert!(dest.join("proj/a\\b").is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn the_server_cannot_make_extracted_files_world_writable() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = scratch("mode");
+    let archive = dir.join("a.tar.gz");
+    let file = std::fs::File::create(&archive).unwrap();
+    let gz = flate2::write::GzEncoder::new(file, flate2::Compression::default());
+    let mut builder = tar::Builder::new(gz);
+    let mut header = tar::Header::new_gnu();
+    header.set_mode(0o777);
+    header.set_size(1);
+    builder
+        .append_data(&mut header, "proj/run.sh", &b"x"[..])
+        .unwrap();
+    builder.into_inner().unwrap().finish().unwrap();
+    let dest = dir.join("dest");
+    extract_local_archive(&archive, &dest, "proj", ArchiveKind::TarGz).unwrap();
+    let mode = std::fs::metadata(dest.join("proj/run.sh"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o002, 0, "{mode:o}");
+    assert_ne!(mode & 0o100, 0, "the executable bit survives");
+}
