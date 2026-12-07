@@ -55,6 +55,17 @@ fn main() {
         .cloned()
         .unwrap_or(musl_bin);
 
+    // Release and CI builds set this: shipping the empty placeholder would
+    // only fail on a user's first remote folder sync.
+    println!("cargo:rerun-if-env-changed=TERMINUS_REQUIRE_WALK");
+    let usable = fs::metadata(&musl_bin).is_ok_and(|m| m.is_file() && m.len() > 0);
+    if env::var_os("TERMINUS_REQUIRE_WALK").is_some() && !usable {
+        panic!(
+            "TERMINUS_REQUIRE_WALK is set but {} is missing or empty; run: cargo build -p terminus-walk --release --target {triple}",
+            musl_bin.display()
+        );
+    }
+
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     let embedded = out.join("terminus-walk.embedded");
     if musl_bin.is_file() {

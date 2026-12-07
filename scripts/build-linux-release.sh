@@ -36,7 +36,7 @@ docker run --rm --platform linux/amd64 --user "$CONTAINER_USER" \
             echo "Linux release rejected: remote walk helper must be statically linked" >&2
             exit 1
         fi
-        cargo +"$RUST_VERSION" build --locked --release -p rioterm --features wgpu --target x86_64-unknown-linux-gnu
+        TERMINUS_REQUIRE_WALK=1 cargo +"$RUST_VERSION" build --locked --release -p rioterm --features wgpu --target x86_64-unknown-linux-gnu
         binary=/build/x86_64-unknown-linux-gnu/release/terminus
         python3 /work/scripts/check-linux-release.py "$binary"
         "$binary" --version

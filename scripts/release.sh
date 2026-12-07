@@ -196,7 +196,11 @@ if [[ "$LINUX_ONLY" == "0" ]]; then
     echo "=== Windows x86_64: cargo xwin build --release -p rioterm --target x86_64-pc-windows-msvc --features wgpu ==="
     export XWIN_CACHE_DIR="${XWIN_CACHE_DIR:-$ROOT/.dev/xwin-cache}"
     mkdir -p "$XWIN_CACHE_DIR"
-    cargo xwin build --release -p rioterm --target x86_64-pc-windows-msvc --features wgpu
+    # Linux binary run on the servers; terminus-bridge embeds it at build time.
+    rustup target add x86_64-unknown-linux-musl
+    cargo build --locked --release -p terminus-walk --target x86_64-unknown-linux-musl
+    TERMINUS_REQUIRE_WALK=1 \
+        cargo xwin build --release -p rioterm --target x86_64-pc-windows-msvc --features wgpu
 
     WIN_BIN="$(find "$ROOT/target/x86_64-pc-windows-msvc/release" -maxdepth 1 -type f -name terminus.exe | head -1)"
     if [[ -z "$WIN_BIN" ]]; then
