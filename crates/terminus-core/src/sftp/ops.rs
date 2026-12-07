@@ -260,7 +260,7 @@ pub(super) fn is_no_such_file(err: &russh_sftp::client::error::Error) -> bool {
 fn is_entry_name(name: &str) -> bool {
     !(matches!(name, "" | "." | "..")
         || name.contains(['/', '\0'])
-        || (cfg!(windows) && name.contains(['\\', ':'])))
+        || (cfg!(windows) && (name.contains(['\\', ':']) || name.ends_with(['.', ' ']))))
 }
 
 #[cfg(test)]
@@ -270,7 +270,7 @@ mod name_tests {
         for name in ["", ".", "..", "../.bashrc", "/etc/passwd", "a/b", "a\0b"] {
             assert!(!super::is_entry_name(name), "{name:?} accepted");
         }
-        for name in [".bashrc", "..b", "c..", "with space", "é"] {
+        for name in [".bashrc", "..b", "a.txt", "with space", "é"] {
             assert!(super::is_entry_name(name), "{name:?} refused");
         }
     }
