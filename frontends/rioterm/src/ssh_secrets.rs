@@ -25,6 +25,9 @@ pub const IDENTITY_DIR: &str = "ssh-identity";
 pub const ASKPASS_DIR: &str = "ssh-askpass";
 /// Env var the askpass helper reads the secret file path from.
 pub const ASKPASS_FILE_ENV: &str = "TERMINUS_SSH_ASKPASS_FILE";
+/// Env vars naming the `[user@]host` and port the secret is meant for.
+pub const ASKPASS_FOR_ENV: &str = "TERMINUS_SSH_ASKPASS_FOR";
+pub const ASKPASS_PORT_ENV: &str = "TERMINUS_SSH_ASKPASS_PORT";
 
 const IDENTITY_EXT: &str = "pem";
 const ASKPASS_EXT: &str = "secret";
