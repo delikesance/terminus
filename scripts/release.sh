@@ -234,7 +234,7 @@ if [[ "$WINDOWS_ONLY" == "0" ]]; then
 fi
 
 if [[ "$LINUX_ONLY" == "0" ]]; then
-    echo "=== Windows x86_64: cargo xwin build --release -p rioterm --target x86_64-pc-windows-msvc --features wgpu ==="
+    echo "=== Windows x86_64: cargo xwin build --locked --release -p rioterm --target x86_64-pc-windows-msvc --features wgpu ==="
     export XWIN_CACHE_DIR="${XWIN_CACHE_DIR:-$ROOT/.dev/xwin-cache}"
     mkdir -p "$XWIN_CACHE_DIR"
     # terminus-bridge embeds the Linux helper run on servers. The release shell
