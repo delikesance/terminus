@@ -99,6 +99,11 @@ impl Screen<'_> {
             PasteTarget::Ssh(id) => self.upload_pasted_image(&id, name, image),
             target => {
                 let wsl = target == PasteTarget::Wsl;
+                // As `Screen::paste` does, while we are still on the UI thread.
+                if self.get_mode().contains(Mode::BRACKETED_PASTE) {
+                    self.scroll_bottom_when_cursor_not_visible();
+                    self.clear_selection();
+                }
                 self.paste_later("Image paste failed", move || {
                     local_paste(&image, &name, wsl)
                 })
