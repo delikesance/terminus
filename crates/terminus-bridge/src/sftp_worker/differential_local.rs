@@ -38,6 +38,15 @@ pub(super) async fn transfer_folder_differential_to_local(
                 total,
             },
         );
+        let planned = action.clone();
+        let action = guard_local(action, local_root);
+        // "Apply to all" answered a listed difference, not this surprise.
+        let mut unremembered = ConflictPolicy::default();
+        let asking = if action == planned {
+            &mut policy
+        } else {
+            &mut unremembered
+        };
         match action {
             DiffAction::Skip { .. } => {}
             DiffAction::DownloadFile { relative } => {
@@ -65,10 +74,11 @@ pub(super) async fn transfer_folder_differential_to_local(
                 tokio::fs::create_dir_all(&extract_cwd)
                     .await
                     .map_err(|e| e.to_string())?;
-                // If overwriting, remove existing local subtree first.
+                // The guard left only an empty folder here; `remove_dir`
+                // refuses if something appeared since.
                 let dest_dir = extract_cwd.join(folder_name);
                 if dest_dir.exists() {
-                    tokio::fs::remove_dir_all(&dest_dir)
+                    tokio::fs::remove_dir(&dest_dir)
                         .await
                         .map_err(|e| e.to_string())?;
                 }
@@ -89,7 +99,7 @@ pub(super) async fn transfer_folder_differential_to_local(
                     conflicts,
                     events,
                     wake,
-                    &mut policy,
+                    &mut *asking,
                     &mut next_id,
                     ConflictKind::File,
                     &relative,
@@ -113,7 +123,7 @@ pub(super) async fn transfer_folder_differential_to_local(
                     conflicts,
                     events,
                     wake,
-                    &mut policy,
+                    &mut *asking,
                     &mut next_id,
                     ConflictKind::Directory,
                     &relative,

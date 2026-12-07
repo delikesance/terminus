@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 /// Bump when the on-wire meta/hash protocol changes.
-pub const TOOL_VERSION: &str = "2";
+pub const TOOL_VERSION: &str = "3";
 pub const TOOL_NAME: &str = "terminus-walk";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,7 +43,9 @@ pub fn snapshot_meta(root: &Path) -> Result<MetaMap, String> {
         .canonicalize()
         .map_err(|e| format!("canonicalize {}: {e}", root.display()))?;
     let mut out = MetaMap::new();
-    for entry in WalkDir::new(&root).follow_links(false) {
+    // jwalk skips dot entries by default, which made them look deleted.
+    let walk = WalkDir::new(&root).follow_links(false).skip_hidden(false);
+    for entry in walk {
         let entry = entry.map_err(|e| e.to_string())?;
         let path = entry.path();
         let meta = match entry.metadata() {
@@ -348,5 +350,16 @@ mod tests {
         }
         let meta = format!("v{TOOL_VERSION}\n1\t-\ta/..b/.env\n");
         assert!(parse_meta(&meta).unwrap().contains_key("a/..b/.env"));
+    }
+
+    #[test]
+    fn hidden_files_and_folders_are_listed() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("config/.cache")).unwrap();
+        std::fs::write(dir.path().join("config/.env"), b"a").unwrap();
+        std::fs::write(dir.path().join("config/.cache/x"), b"b").unwrap();
+        let map = snapshot_meta(dir.path()).unwrap();
+        let listed: Vec<&str> = map.keys().map(String::as_str).collect();
+        assert_eq!(listed, ["config/.cache/x", "config/.env"]);
     }
 }

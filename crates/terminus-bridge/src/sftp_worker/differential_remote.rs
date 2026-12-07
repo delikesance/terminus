@@ -109,6 +109,15 @@ pub(super) async fn transfer_folder_differential_remote_to_remote(
                 total,
             },
         );
+        let planned = action.clone();
+        let action = guard_remote(action, to, &dest_root).await?;
+        // "Apply to all" answered a listed difference, not this surprise.
+        let mut unremembered = ConflictPolicy::default();
+        let asking = if action == planned {
+            &mut policy
+        } else {
+            &mut unremembered
+        };
         match action {
             DiffAction::Skip { .. } => {}
             DiffAction::DownloadFile { relative } => {
@@ -181,7 +190,7 @@ pub(super) async fn transfer_folder_differential_remote_to_remote(
                     conflicts,
                     events,
                     wake,
-                    &mut policy,
+                    &mut *asking,
                     &mut next_id,
                     ConflictKind::File,
                     &relative,
@@ -203,7 +212,7 @@ pub(super) async fn transfer_folder_differential_remote_to_remote(
                     conflicts,
                     events,
                     wake,
-                    &mut policy,
+                    &mut *asking,
                     &mut next_id,
                     ConflictKind::Directory,
                     &relative,
