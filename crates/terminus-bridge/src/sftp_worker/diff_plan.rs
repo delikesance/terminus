@@ -8,11 +8,8 @@ pub(super) async fn zip_remote_subtree_to_local(
     events: &Sender<SftpEvent>,
     wake: &Option<Arc<dyn Fn() + Send + Sync>>,
 ) -> Result<(), String> {
-    let staging = std::env::temp_dir().join(format!(
-        "terminus-sftp-diff-{}-{}",
-        std::process::id(),
-        uuid::Uuid::new_v4()
-    ));
+    let scratch = Scratch::new()?;
+    let staging = scratch.path().join("folder");
     let kind =
         try_remote_pack_to_local(conn, remote_dir, folder_name, &staging, events, wake)
             .await?;

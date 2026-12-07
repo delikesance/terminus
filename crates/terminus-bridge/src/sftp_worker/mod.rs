@@ -34,6 +34,8 @@ mod cancel_tests;
 mod edit_tests;
 #[cfg(test)]
 mod retry_tests;
+mod scratch;
+use scratch::Scratch;
 #[cfg(test)]
 mod tests;
 #[cfg(all(test, unix))]

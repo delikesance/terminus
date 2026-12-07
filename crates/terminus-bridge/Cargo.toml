@@ -29,3 +29,6 @@ russh = "0.62.7"
 russh-sftp = "2"
 rand_keygen = { package = "rand", version = "0.10" }
 zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
