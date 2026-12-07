@@ -32,6 +32,8 @@ mod worker;
 mod cancel_tests;
 #[cfg(test)]
 mod edit_tests;
+mod ticket;
+use ticket::JobTicket;
 mod local_copy;
 use local_copy::{copy_file, local_exists};
 mod remote_staging;
@@ -306,13 +308,12 @@ struct TransferJob {
     name: String,
     left: Option<Arc<SftpConnection>>,
     right: Option<Arc<SftpConnection>>,
-    /// [`CancelToken::job_queued`] stamp: a cancel after it skips the job.
-    epoch: u64,
+    ticket: JobTicket,
 }
 
 /// UI-side handle to the SFTP worker thread.
 pub struct SftpWorker {
-    commands: Sender<SftpCommand>,
+    commands: Sender<(SftpCommand, Option<JobTicket>)>,
     events: Receiver<SftpEvent>,
     conflicts: Sender<ConflictReply>,
     cancel: Arc<CancelToken>,
@@ -321,7 +322,7 @@ pub struct SftpWorker {
 impl SftpWorker {
     /// Start the worker. `wake` is invoked after each event (repaint hook).
     pub fn spawn(wake: Option<Arc<dyn Fn() + Send + Sync>>) -> Self {
-        let (command_tx, command_rx) = channel::<SftpCommand>();
+        let (command_tx, command_rx) = channel();
         let (event_tx, event_rx) = channel::<SftpEvent>();
         let (conflict_tx, conflict_rx) = channel::<ConflictReply>();
 
@@ -371,20 +372,21 @@ impl SftpWorker {
                 }
             }
             other => {
-                if let Err(err) = self.commands.send(other) {
+                let ticket = JobTicket::for_command(&other, &self.cancel);
+                if let Err(err) = self.commands.send((other, ticket)) {
                     warn!(error = %err, "sftp worker command channel closed");
                 }
             }
         }
     }
 
-    /// Drain pending events without blocking.
     /// Whether a transfer is queued or running, whatever the events shown
     /// since.
     pub fn transferring(&self) -> bool {
         self.cancel.has_jobs()
     }
 
+    /// Drain pending events without blocking.
     pub fn drain(&self) -> Vec<SftpEvent> {
         let mut out = Vec::new();
         while let Ok(event) = self.events.try_recv() {

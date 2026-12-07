@@ -2,12 +2,9 @@ use super::*;
 
 pub(super) fn queue_transfer(
     transfers: &tokio::sync::mpsc::UnboundedSender<TransferJob>,
-    cancel: &CancelToken,
-    mut job: TransferJob,
+    job: TransferJob,
 ) {
-    job.epoch = cancel.job_queued();
     if transfers.send(job).is_err() {
-        cancel.job_done();
         warn!("sftp transfer task stopped");
     }
 }
@@ -23,11 +20,13 @@ pub(super) async fn run_transfers(
 ) {
     while let Some(job) = jobs.recv().await {
         // Cancelled while it waited: it never starts.
-        if cancel.begin(job.epoch) {
+        if cancel.begin(job.ticket.epoch) {
             drain_stale_conflicts(&conflicts);
             run_transfer_job(&job, &events, &wake, &conflicts).await;
+        } else {
+            emit(&events, &wake, SftpEvent::Cancelled);
         }
-        cancel.job_done();
+        drop(job);
         // A browser kept open for this transfer can close now.
         if let Some(wake) = &wake {
             wake();

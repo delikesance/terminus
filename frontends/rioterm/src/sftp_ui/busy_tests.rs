@@ -64,3 +64,31 @@ fn browsing_does_not_make_a_running_transfer_idle() {
     session.close();
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// The worker may be busy with a slow listing when the transfer is asked for.
+#[test]
+fn a_transfer_counts_from_the_moment_it_is_sent() {
+    let root = std::env::temp_dir()
+        .join(format!("terminus-sftp-busy-sent-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("R")).unwrap();
+    std::fs::write(root.join("f"), "new").unwrap();
+    std::fs::write(root.join("R/f"), "old").unwrap();
+    let mut session = ActiveSftp::start_local_dual(root.clone(), root.join("R"), None);
+
+    session.worker.send(SftpCommand::Transfer {
+        from_side: SftpSide::Left,
+        from_path: root.join("f").to_string_lossy().into_owned(),
+        to_side: SftpSide::Right,
+        to_cwd: root.join("R").to_string_lossy().into_owned(),
+        name: "f".into(),
+    });
+    assert!(session.busy());
+
+    session.cancel_transfer();
+    pump_until(&mut session, |s| !s.busy());
+    pump_until(&mut session, |s| s.state.status == "Transfer cancelled");
+    assert_eq!(std::fs::read_to_string(root.join("R/f")).unwrap(), "old");
+    session.close();
+    let _ = std::fs::remove_dir_all(root);
+}
