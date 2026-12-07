@@ -6,6 +6,10 @@ pub mod macos;
 /// terminal buffer, e.g. on file drag and drop.
 #[inline]
 pub fn shell_escape(s: &str) -> String {
+    // A backslash does not help against these: a newline would still be Enter.
+    if s.chars().any(|c| c.is_control() && c != '\t') {
+        return ansi_c_quote(s);
+    }
     let mut escaped = String::with_capacity(s.len());
     for c in s.chars() {
         if matches!(
@@ -37,6 +41,25 @@ pub fn shell_escape(s: &str) -> String {
         escaped.push(c);
     }
     escaped
+}
+
+/// `$'...'` quoting (bash, zsh, ksh), with control characters spelled out.
+fn ansi_c_quote(s: &str) -> String {
+    let mut quoted = String::from("$'");
+    for c in s.chars() {
+        match c {
+            '\\' | '\'' => quoted.extend(['\\', c]),
+            c if c.is_control() => {
+                let mut utf8 = [0; 4];
+                for byte in c.encode_utf8(&mut utf8).bytes() {
+                    quoted.push_str(&format!("\\x{byte:02x}"));
+                }
+            }
+            c => quoted.push(c),
+        }
+    }
+    quoted.push('\'');
+    quoted
 }
 
 #[cfg(test)]
@@ -80,5 +103,19 @@ mod tests {
     #[test]
     fn unicode_passes_through() {
         assert_eq!(shell_escape("/tmp/café 図.png"), "/tmp/café\\ 図.png");
+    }
+
+    /// A newline typed into a shell is Enter: it must not be sent raw.
+    #[cfg(unix)]
+    #[test]
+    fn control_characters_are_never_sent_raw() {
+        let name = "/tmp/a b\nrm -rf x\r'q' \\ \u{1b}[31m \u{9b} é\t$HOME";
+        let escaped = shell_escape(name);
+        assert!(!escaped.chars().any(char::is_control), "{escaped:?}");
+        let out = std::process::Command::new("bash")
+            .args(["-c", &format!("printf %s {escaped}")])
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), name);
     }
 }
