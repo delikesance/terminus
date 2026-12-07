@@ -5,6 +5,7 @@
 
 use super::image_paste::PasteTarget;
 use super::remote_upload::{paste_upload_result, quote_for_shell, upload_file, RemoteOs};
+use super::upload_stdin::whole;
 use super::Screen;
 use crate::crosswords::Mode;
 use crate::platform::shell_escape;
@@ -31,8 +32,9 @@ impl Screen<'_> {
         if path.is_dir() {
             return Err("folders cannot be dropped on an SSH tab".into());
         }
-        let file =
-            File::open(path).map_err(|err| format!("{}: {err}", path.display()))?;
+        let (file, len) = File::open(path)
+            .and_then(|file| file.metadata().map(|meta| (file, meta.len())))
+            .map_err(|err| format!("{}: {err}", path.display()))?;
         let original = path.file_name().unwrap_or_default().to_string_lossy();
         let name = drop_file_name(chrono::Local::now(), &original);
         let ssh = self.ssh_upload_for(id)?;
@@ -41,7 +43,8 @@ impl Screen<'_> {
         let input = self.context_manager.current().messenger.channel.clone();
         let report = self.paste_errors.reporter();
         paste_upload_result("File drop failed", input, bracketed, report, move || {
-            upload_file(&ssh, &name, file).map(|remote| quote_for_shell(&remote, windows))
+            upload_file(&ssh, &name, whole(file, len))
+                .map(|remote| quote_for_shell(&remote, windows))
         })
     }
 }
