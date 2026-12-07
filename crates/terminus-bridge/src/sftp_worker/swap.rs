@@ -23,16 +23,19 @@ where
     let result = async {
         fetch(staging.clone()).await?;
         let new = staging.join(name);
-        tokio::fs::symlink_metadata(&new)
+        if !tokio::fs::symlink_metadata(&new)
             .await
-            .map_err(|e| format!("fetched folder is missing: {e}"))?;
+            .is_ok_and(|m| m.is_dir())
+        {
+            return Err("fetched folder is missing".to_string());
+        }
         let existed = tokio::fs::symlink_metadata(dest).await.is_ok();
         if existed {
             tokio::fs::rename(dest, &old).await.map_err(io)?;
         }
         if let Err(err) = tokio::fs::rename(&new, dest).await {
-            if existed {
-                let _ = tokio::fs::rename(&old, dest).await;
+            if existed && tokio::fs::rename(&old, dest).await.is_err() {
+                return Err(kept_aside(&err, &old.display()));
             }
             return Err(err.to_string());
         }
@@ -44,6 +47,11 @@ where
     .await;
     remove_any(&staging).await;
     result
+}
+
+/// The error when even moving the old folder back failed: say where it is.
+fn kept_aside(err: &dyn std::fmt::Display, old: &dyn std::fmt::Display) -> String {
+    format!("{err}; the previous folder is kept as {old}")
 }
 
 /// Remove a folder tree, a file or a link (never what a link points to).
@@ -80,12 +88,12 @@ where
         // renaming onto it then fails too: nothing is lost either way.
         let moved = to.rename(&dest, &old).await.is_ok();
         if let Err(err) = to.rename(&new, &dest).await {
-            if moved {
-                let _ = to.rename(&old, &dest).await;
+            if moved && to.rename(&old, &dest).await.is_err() {
+                return Err(kept_aside(&err, &old));
             }
             return Err(err.to_string());
         }
-        if moved && to.remove(&old).await.is_err() {
+        if moved {
             let _ = to.remove_recursive(&old).await;
         }
         Ok(())
@@ -150,5 +158,17 @@ mod tests {
         .unwrap();
         assert_eq!(names(&dest), ["new"]);
         assert_eq!(names(dest.parent().unwrap()), ["proj"]);
+    }
+
+    #[tokio::test]
+    async fn a_file_never_replaces_a_folder() {
+        let dest = dest("file");
+        let result = replace_local_dir(&dest, |staging| async move {
+            std::fs::write(staging.join("proj"), "not a folder").unwrap();
+            Ok(())
+        })
+        .await;
+        assert!(result.is_err());
+        assert_eq!(names(&dest), ["old"]);
     }
 }
