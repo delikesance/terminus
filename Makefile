@@ -1,7 +1,6 @@
 BUILD_MISC_DIR = misc
 TARGET = rio
 TARGET_DIR = target/release
-TARGET_DIR_DEBIAN = target/debian
 TARGET_DIR_OSX = $(TARGET_DIR)/osx
 RELEASE_DIR = release
 
@@ -156,30 +155,6 @@ release-x11:
 release-wayland:
 	RUSTFLAGS='-C link-arg=-s' cargo build --release --no-default-features --features=wayland
 	target/release/rio
-
-# Debian
-# cargo install cargo-deb
-# To install: sudo release/debian/rio_<version>_<architecture>_<feature>.deb
-# e.g: sudo release/debian/rio_0.0.13_arm64_wayland.deb
-release-debian-x11:
-	cargo deb -p rioterm -- --no-default-features --features=x11
-	mkdir -p $(RELEASE_DIR)/debian/x11
-	mv $(TARGET_DIR_DEBIAN)/* $(RELEASE_DIR)/debian/x11/
-	cd $(RELEASE_DIR)/debian/x11 && rename 's/.deb/_x11.deb/g' *
-
-release-debian-wayland:
-	cargo deb -p rioterm -- --no-default-features --features=wayland
-	mkdir -p $(RELEASE_DIR)/debian/wayland
-	mv $(TARGET_DIR_DEBIAN)/* $(RELEASE_DIR)/debian/wayland/
-	cd $(RELEASE_DIR)/debian/wayland && rename 's/.deb/_wayland.deb/g' *
-
-# Release and Install
-install-debian-x11:
-	cargo install cargo-deb
-	cargo deb -p rioterm --install -- --release --no-default-features --features=x11
-install-debian-wayland:
-	cargo install cargo-deb
-	cargo deb -p rioterm --install -- --release --no-default-features --features=wayland
 
 # cargo install cargo-wix
 # https://github.com/volks73/cargo-wix
