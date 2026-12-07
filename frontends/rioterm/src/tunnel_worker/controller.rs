@@ -359,7 +359,8 @@ impl TunnelController {
         if due {
             self.last_sample = Some(Instant::now());
         }
-        self.ticker.set_active(!next.is_empty());
+        self.ticker
+            .set_active(!next.is_empty() || self.registry.exiting());
         if next == self.stats {
             return false;
         }

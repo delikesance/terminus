@@ -136,6 +136,11 @@ impl TunnelRegistry {
         self.procs.contains_key(id)
     }
 
+    /// An exit is waiting for a later [`Self::poll`] to be reported.
+    pub fn exiting(&self) -> bool {
+        self.procs.values().any(|p| p.exited.is_some())
+    }
+
     #[cfg(test)]
     pub fn active_ids(&self) -> Vec<String> {
         let mut ids: Vec<String> = self.procs.keys().cloned().collect();
