@@ -379,6 +379,12 @@ impl SftpWorker {
     }
 
     /// Drain pending events without blocking.
+    /// Whether a transfer is queued or running, whatever the events shown
+    /// since.
+    pub fn transferring(&self) -> bool {
+        self.cancel.has_jobs()
+    }
+
     pub fn drain(&self) -> Vec<SftpEvent> {
         let mut out = Vec::new();
         while let Ok(event) = self.events.try_recv() {

@@ -28,6 +28,10 @@ pub(super) async fn run_transfers(
             run_transfer_job(&job, &events, &wake, &conflicts).await;
         }
         cancel.job_done();
+        // A browser kept open for this transfer can close now.
+        if let Some(wake) = &wake {
+            wake();
+        }
     }
 }
 
