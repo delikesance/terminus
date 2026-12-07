@@ -1,4 +1,5 @@
 use chrono::{DateTime, Utc};
+use sqlx::AssertSqlSafe;
 use sqlx::Row;
 use uuid::Uuid;
 
@@ -63,7 +64,8 @@ impl Store {
             "SELECT * FROM port_forwards WHERE deleted_at IS NULL".into()
         };
 
-        let rows = sqlx::query(&query)
+        let rows = // The only interpolated value is a parsed `Uuid`.
+        sqlx::query(AssertSqlSafe(query))
             .fetch_all(&self.pool)
             .await
             .map_err(|e| Error::DatabaseError(e.to_string()))?;

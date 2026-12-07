@@ -327,10 +327,12 @@ async fn seed_old_hosts_db(dir: &std::path::Path, columns: &str) {
         .connect()
         .await
         .unwrap();
-    sqlx::query(&format!("CREATE TABLE hosts ({columns})"))
-        .execute(&mut conn)
-        .await
-        .unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "CREATE TABLE hosts ({columns})"
+    )))
+    .execute(&mut conn)
+    .await
+    .unwrap();
     sqlx::query(
         "INSERT INTO hosts (id, name, hostname, port, username, auth_method, tags, notes, created_at, updated_at) \
          VALUES (?, 'old', 'old.example.com', 22, 'root', 'password', '[]', '', '2026-09-14T00:00:00Z', '2026-09-14T00:00:00Z')",

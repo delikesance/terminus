@@ -1,3 +1,4 @@
+use sqlx::AssertSqlSafe;
 use sqlx::{Row, SqlitePool};
 
 use super::Store;
@@ -214,7 +215,7 @@ impl Store {
         column: &str,
         ddl: &str,
     ) -> Result<()> {
-        let rows = sqlx::query(&format!("PRAGMA table_info({table})"))
+        let rows = sqlx::query(AssertSqlSafe(format!("PRAGMA table_info({table})")))
             .fetch_all(pool)
             .await
             .map_err(|e| Error::DatabaseError(e.to_string()))?;
@@ -224,17 +225,19 @@ impl Store {
                 .unwrap_or(false)
         });
         if !has {
-            sqlx::query(&format!("ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
-                .execute(pool)
-                .await
-                .map_err(|e| Error::DatabaseError(e.to_string()))?;
+            sqlx::query(AssertSqlSafe(format!(
+                "ALTER TABLE {table} ADD COLUMN {column} {ddl}"
+            )))
+            .execute(pool)
+            .await
+            .map_err(|e| Error::DatabaseError(e.to_string()))?;
         }
         Ok(())
     }
 
     async fn ensure_sort_order(pool: &SqlitePool, table: &str) -> Result<()> {
         let pragma = format!("PRAGMA table_info({table})");
-        let rows = sqlx::query(&pragma)
+        let rows = sqlx::query(AssertSqlSafe(pragma))
             .fetch_all(pool)
             .await
             .map_err(|e| Error::DatabaseError(e.to_string()))?;
@@ -247,7 +250,7 @@ impl Store {
             let alter = format!(
                 "ALTER TABLE {table} ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0"
             );
-            sqlx::query(&alter)
+            sqlx::query(AssertSqlSafe(alter))
                 .execute(pool)
                 .await
                 .map_err(|e| Error::DatabaseError(e.to_string()))?;

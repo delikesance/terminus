@@ -1,3 +1,4 @@
+use sqlx::AssertSqlSafe;
 use sqlx::Row;
 use uuid::Uuid;
 
@@ -27,10 +28,9 @@ impl Store {
     }
 
     pub async fn list_history(&self, limit: usize) -> Result<Vec<HistoryEntry>> {
-        let rows = sqlx::query(&format!(
-            "SELECT * FROM history ORDER BY created_at DESC LIMIT {}",
-            limit
-        ))
+        let rows = sqlx::query(AssertSqlSafe(format!(
+            "SELECT * FROM history ORDER BY created_at DESC LIMIT {limit}"
+        )))
         .fetch_all(&self.pool)
         .await
         .map_err(|e| Error::DatabaseError(e.to_string()))?;
