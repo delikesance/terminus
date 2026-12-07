@@ -5,9 +5,12 @@ use tracing::info;
 
 use super::auth::authenticate;
 use super::handler::{host_key_aware_error, ClientHandler};
-use super::options::client_config;
+use super::options::{client_config, within_budget, AUTH_BUDGET_FACTOR};
 use super::SshConnectOptions;
 use crate::error::{Error, Result};
+
+/// How often a silent remote command checks for a cancel.
+const CANCEL_POLL: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// Dedicated SFTP connection: owns the russh [`Handle`] so the channel stays alive.
 ///
@@ -31,7 +34,9 @@ impl SftpConnection {
 
     /// Run a remote command on a new session channel (not the SFTP subsystem).
     ///
-    /// Returns `(exit_status, stdout, stderr)`.
+    /// Returns `(exit_status, stdout, stderr)`. A command may rightly run for
+    /// long (archiving, hashing), so it has no deadline; cancelling the
+    /// transfer it belongs to ends the wait.
     pub async fn exec(&self, command: &str) -> Result<(u32, Vec<u8>, Vec<u8>)> {
         use russh::ChannelMsg;
 
@@ -48,8 +53,23 @@ impl SftpConnection {
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         let mut code = None;
+        // One ticker for the whole command: output must not postpone the check.
+        let mut ticker = tokio::time::interval(CANCEL_POLL);
         loop {
-            let Some(msg) = channel.wait().await else {
+            let msg = tokio::select! {
+                biased;
+                _ = ticker.tick() => {
+                    if let Err(err) = self.session.check_cancel() {
+                        // Not every server honours the signal.
+                        let _ = channel.signal(russh::Sig::TERM).await;
+                        let _ = channel.close().await;
+                        return Err(err);
+                    }
+                    continue;
+                }
+                msg = channel.wait() => msg,
+            };
+            let Some(msg) = msg else {
                 break;
             };
             match msg {
@@ -131,8 +151,11 @@ pub async fn connect_sftp(opts: &SshConnectOptions) -> Result<SftpConnection> {
         Ok(Err(err)) => return Err(host_key_aware_error(err, &outcome)),
     };
 
-    authenticate(&mut handle, &opts.hostname, opts.port, &opts.auth).await?;
-    let session = open_sftp_on_handle(&handle).await?;
+    let login = authenticate(&mut handle, &opts.hostname, opts.port, &opts.auth);
+    let budget = opts.connect_timeout * AUTH_BUDGET_FACTOR;
+    within_budget(opts, "authentication", budget, login).await?;
+    let sftp = open_sftp_on_handle(&handle);
+    let session = within_budget(opts, "SFTP start", opts.connect_timeout, sftp).await?;
     info!(
         host = %opts.hostname,
         port = opts.port,
@@ -155,6 +178,8 @@ pub async fn detect_remote_os(opts: &SshConnectOptions) -> Result<String> {
     use crate::os_detect::{parse_remote_os_probe, REMOTE_OS_PROBE_SCRIPT};
 
     let conn = connect_sftp(opts).await?;
-    let (_code, stdout, _stderr) = conn.exec(REMOTE_OS_PROBE_SCRIPT).await?;
+    let probe = conn.exec(REMOTE_OS_PROBE_SCRIPT);
+    let (_code, stdout, _stderr) =
+        within_budget(opts, "OS probe", opts.connect_timeout, probe).await?;
     Ok(parse_remote_os_probe(&String::from_utf8_lossy(&stdout)))
 }

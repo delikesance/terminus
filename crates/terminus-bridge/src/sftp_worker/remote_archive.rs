@@ -275,7 +275,12 @@ pub(super) async fn remote_create_archive(
     );
 
     let script = archive_create_script(&parent, &base, name, &out, session);
-    let (code, stdout, stderr) = conn.exec(&script).await.map_err(|e| e.to_string())?;
+    let created = conn.exec(&script).await;
+    if created.is_err() {
+        // Cancelled or cut off: drop whatever was written so far.
+        let _ = conn.remove(&out).await;
+    }
+    let (code, stdout, stderr) = created.map_err(|e| e.to_string())?;
     if code != 0 {
         return Err(format!(
             "remote archive create failed (exit {code}): {}",
@@ -329,8 +334,9 @@ pub(super) async fn remote_extract_uploaded(
     let remote = join_tmp(&session.env.tmp, &remote_name);
     transfer_upload(conn, local_archive, &remote, events, wake).await?;
     let script = archive_extract_script(to_cwd, &remote, &session);
-    let (code, _stdout, stderr) = conn.exec(&script).await.map_err(|e| e.to_string())?;
+    let extracted = conn.exec(&script).await;
     let _ = conn.remove(&remote).await;
+    let (code, _stdout, stderr) = extracted.map_err(|e| e.to_string())?;
     if code != 0 {
         let err = String::from_utf8_lossy(&stderr);
         return Err(format_dest_write_error(
