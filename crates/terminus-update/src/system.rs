@@ -65,6 +65,9 @@ impl PackageManager {
     }
 }
 
+/// What the install script says when it refuses a package.
+pub const CHANGED_PACKAGE: &str = "the package changed after it was downloaded";
+
 /// Run as root with the package, its SHA-256 and the package manager. The
 /// package sits in a directory the user can write to and the password prompt
 /// can stay open for minutes: what gets installed is a root-owned copy, checked
@@ -286,4 +289,10 @@ mod verified_install_tests {
         assert!(said.trim().ends_with("/terminus.deb"), "{said}");
         assert!(!said.contains("terminus-install-genuine"), "{said}");
     }
+}
+
+#[cfg(test)]
+#[test]
+fn the_script_refuses_with_the_message_the_app_looks_for() {
+    assert!(VERIFIED_INSTALL.contains(CHANGED_PACKAGE));
 }

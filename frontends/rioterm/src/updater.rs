@@ -355,6 +355,10 @@ fn package_outcome(
         Ok(()) => UpdateState::ReadyToRestart {
             version: version.into(),
         },
+        // Never point `sudo` at a file that is no longer the one downloaded.
+        Err(err) if err.to_string().contains(terminus_update::CHANGED_PACKAGE) => {
+            UpdateState::Failed(err.to_string())
+        }
         Err(err) => {
             tracing::info!(%err, "elevated package install did not run");
             UpdateState::PackageReady {
@@ -1056,6 +1060,17 @@ mod tests {
                 command: "sudo dnf install /tmp/terminus.rpm".into()
             }
         );
+    }
+
+    #[test]
+    fn a_tampered_package_is_never_offered_for_manual_install() {
+        let path = Path::new("/tmp/terminus.rpm");
+        let refused = Err(terminus_update::UpdateError::Io(format!(
+            "/usr/bin/pkexec exited with 1: {}",
+            terminus_update::CHANGED_PACKAGE
+        )));
+        let outcome = package_outcome("0.7.12", PackageManager::Dnf, path, refused);
+        assert!(matches!(outcome, UpdateState::Failed(_)), "{outcome:?}");
     }
 
     #[test]
