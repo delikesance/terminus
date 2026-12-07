@@ -20,9 +20,12 @@ pub(super) async fn zip_remote_subtree_to_local(
     let extract = {
         let archive = archive.clone();
         let dest = extract_cwd.to_path_buf();
-        tokio::task::spawn_blocking(move || extract_local_archive(&archive, &dest, kind))
-            .await
-            .map_err(|e| e.to_string())?
+        let root = folder_name.to_string();
+        tokio::task::spawn_blocking(move || {
+            extract_local_archive(&archive, &dest, &root, kind)
+        })
+        .await
+        .map_err(|e| e.to_string())?
     };
     let _ = tokio::fs::remove_file(&archive).await;
     extract

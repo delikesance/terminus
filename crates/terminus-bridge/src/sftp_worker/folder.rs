@@ -159,9 +159,12 @@ pub(super) async fn transfer_folder(
         );
         let dest = PathBuf::from(to_cwd);
         let archive = archive_path.clone();
-        tokio::task::spawn_blocking(move || extract_local_archive(&archive, &dest, kind))
-            .await
-            .map_err(|e| e.to_string())?
+        let root = name.to_string();
+        tokio::task::spawn_blocking(move || {
+            extract_local_archive(&archive, &dest, &root, kind)
+        })
+        .await
+        .map_err(|e| e.to_string())?
     };
 
     let _ = tokio::fs::remove_file(&archive_path).await;

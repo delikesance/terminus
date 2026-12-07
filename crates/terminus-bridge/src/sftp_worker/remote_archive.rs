@@ -340,28 +340,3 @@ pub(super) async fn remote_extract_uploaded(
     }
     Ok(())
 }
-
-pub(super) fn extract_local_archive(
-    archive: &Path,
-    dest_cwd: &Path,
-    kind: ArchiveKind,
-) -> Result<(), String> {
-    match kind {
-        ArchiveKind::Zip => unzip_local(archive, dest_cwd),
-        ArchiveKind::TarGz => {
-            std::fs::create_dir_all(dest_cwd).map_err(|e| e.to_string())?;
-            let status = std::process::Command::new("tar")
-                .arg("-C")
-                .arg(dest_cwd)
-                .arg("-xzf")
-                .arg(archive)
-                .status()
-                .map_err(|e| format!("local tar extract: {e}"))?;
-            if status.success() {
-                Ok(())
-            } else {
-                Err(format!("local tar extract failed ({status})"))
-            }
-        }
-    }
-}

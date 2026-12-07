@@ -8,6 +8,9 @@
 //! (no connection) or a remote SFTP session ([`SftpConnection`]).
 
 mod archive;
+mod archive_extract;
+#[cfg(test)]
+mod archive_extract_tests;
 mod commands;
 mod conflict;
 mod diff_plan;
@@ -33,6 +36,7 @@ mod tests;
 mod walk_remote_tests;
 
 use self::archive::*;
+use self::archive_extract::*;
 use self::commands::*;
 use self::conflict::*;
 use self::diff_plan::*;
