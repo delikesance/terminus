@@ -327,17 +327,11 @@ pub(super) async fn remote_extract_uploaded(
     wake: &Option<Arc<dyn Fn() + Send + Sync>>,
 ) -> Result<(), String> {
     let session = acquire_extract_session(conn, kind).await?;
-    let remote_name = format!(
-        "terminus-sftp-in-{}-{}.{}",
-        std::process::id(),
-        uuid::Uuid::new_v4(),
-        archive_ext(kind)
-    );
-    let remote = join_tmp(&session.env.tmp, &remote_name);
-    transfer_upload(conn, local_archive, &remote, events, wake).await?;
-    let script = archive_extract_script(to_cwd, &remote, &session);
+    let staged =
+        upload_staged(conn, local_archive, &session.env, kind, events, wake).await?;
+    let script = archive_extract_script(to_cwd, &staged.file, &session);
     let extracted = conn.exec(&script).await;
-    let _ = conn.remove(&remote).await;
+    staged.discard(conn).await;
     let (code, _stdout, stderr) = extracted.map_err(|e| e.to_string())?;
     if code != 0 {
         let err = String::from_utf8_lossy(&stderr);

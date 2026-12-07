@@ -92,7 +92,6 @@ pub(super) async fn start_edit_remote(
     let local_path = scratch.path().join(name);
 
     transfer_download(conn, remote_path, &local_path, events, wake).await?;
-    scratch.keep();
 
     #[cfg(unix)]
     {
@@ -107,6 +106,7 @@ pub(super) async fn start_edit_remote(
     let id = *next_id;
     *next_id = next_id.saturating_add(1);
 
+    scratch.keep();
     sessions.push(EditSession {
         id,
         side,

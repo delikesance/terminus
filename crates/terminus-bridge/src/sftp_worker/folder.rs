@@ -286,17 +286,12 @@ pub(super) async fn transfer_folder_remote_to_remote_via_archive(
             total: 0,
         },
     );
-    let remote_name = format!(
-        "terminus-sftp-in-{}-{}.{}",
-        std::process::id(),
-        uuid::Uuid::new_v4(),
-        archive_ext(from_session.kind)
-    );
-    let remote_in = join_tmp(&to_session.env.tmp, &remote_name);
-    transfer_upload(to, &local, &remote_in, events, wake).await?;
-    let script = archive_extract_script(to_cwd, &remote_in, &to_session);
+    let staged =
+        upload_staged(to, &local, &to_session.env, from_session.kind, events, wake)
+            .await?;
+    let script = archive_extract_script(to_cwd, &staged.file, &to_session);
     let extracted = to.exec(&script).await;
-    let _ = to.remove(&remote_in).await;
+    staged.discard(to).await;
     let (code, _stdout, stderr) = extracted.map_err(|e| e.to_string())?;
     if code != 0 {
         return Err(format!(

@@ -268,7 +268,6 @@ pub(super) async fn transfer_folder_differential_remote_to_remote(
         }
     }
 
-    let _ = tokio::fs::remove_dir_all(&staging_dir).await;
     emit(
         events,
         wake,
