@@ -4,7 +4,9 @@ use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::Path;
 use std::process::Command;
 
-use super::walk_remote::{parse_helper_report, prepare_helper_script};
+use super::walk_remote::{
+    find_local_walk_binary, parse_helper_report, prepare_helper_script,
+};
 
 const NAME: &str = "terminus-walk-0123456789abcdef";
 
@@ -104,4 +106,12 @@ fn only_a_finished_regular_executable_is_reused() {
     std::fs::remove_file(&helper).unwrap();
     symlink("/bin/true", &helper).unwrap();
     assert!(!run(&tmp).unwrap().0, "a symlink is not our helper");
+}
+
+#[test]
+fn no_walker_is_picked_up_from_disk_without_an_explicit_override() {
+    // The workspace target/ holds a real walker once it has been built, as does
+    // any checkout Terminus might be started from.
+    assert!(std::env::var_os("TERMINUS_WALK_BIN").is_none());
+    assert_eq!(find_local_walk_binary(), Ok(None));
 }
