@@ -22,8 +22,16 @@ impl client::Handler for ClientHandler {
     async fn check_server_key(&mut self, server_public_key: &PublicKey) -> Result<bool> {
         let fingerprint = fingerprint_of(server_public_key);
         let recorded = self.known_hosts.lookup(&self.host, self.port);
+        let body = server_public_key
+            .to_openssh()
+            .ok()
+            .and_then(|k| k.split_whitespace().nth(1).map(str::to_string))
+            .unwrap_or_default();
 
-        let decision = if matches!(self.policy, HostKeyPolicy::Probe) {
+        let refusal = self.known_hosts.refusal(&self.host, self.port, &body);
+        let decision = if let Some(reason) = refusal {
+            HostKeyOutcome::Refused { reason }
+        } else if matches!(self.policy, HostKeyPolicy::Probe) {
             // Capture-only: the caller first probes, shows the user the
             // fingerprint, then reconnects with `ApproveFingerprint`.
             HostKeyOutcome::Unknown { fingerprint }
@@ -48,11 +56,6 @@ impl client::Handler for ClientHandler {
                 HostKeyPolicy::Probe => unreachable!("handled above"),
             }
         } else {
-            let body = server_public_key
-                .to_openssh()
-                .ok()
-                .and_then(|k| k.split_whitespace().nth(1).map(str::to_string))
-                .unwrap_or_default();
             if recorded.iter().any(|e| e.key == body) {
                 HostKeyOutcome::Known { fingerprint }
             } else {
