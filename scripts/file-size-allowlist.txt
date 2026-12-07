@@ -1,41 +1,41 @@
-crates/terminus-bridge/src/folder_diff.rs
-crates/terminus-bridge/src/ssh_transport.rs
-crates/terminus-bridge/tests/real_sshd_e2e.rs
-crates/terminus-bridge/tests/sftp_e2e.rs
-crates/terminus-bridge/tests/sftp_e2e_support/mock_server.rs
-crates/terminus-ui/src/connection.rs
-crates/terminus-ui/src/screens/files.rs
-crates/terminus-ui/src/shell/mod.rs
-crates/terminus-ui/src/theme.rs
-crates/terminus-ui/src/vault_unlock.rs
-crates/terminus-ui/src/views/files.rs
-crates/terminus-ui/src/views/settings/appearance.rs
-crates/terminus-ui/src/views/settings/keys.rs
-crates/terminus-update/src/lib.rs
-crates/terminus-update/tests/e2e.rs
-frontends/rioterm/src/bindings/mod.rs
-frontends/rioterm/src/context/mod.rs
-frontends/rioterm/src/context/renderable.rs
-frontends/rioterm/src/hints.rs
-frontends/rioterm/src/layout/compute_tests.rs
-frontends/rioterm/src/layout/mod.rs
-frontends/rioterm/src/mouse/mod.rs
-frontends/rioterm/src/renderer/components/feedback.rs
-frontends/rioterm/src/renderer/components/input.rs
-frontends/rioterm/src/renderer/components/list.rs
-frontends/rioterm/src/renderer/components/navigation.rs
-frontends/rioterm/src/renderer/components/overlay.rs
-frontends/rioterm/src/renderer/components/selection.rs
-frontends/rioterm/src/renderer/mod.rs
-frontends/rioterm/src/renderer/screens/add_server.rs
-frontends/rioterm/src/renderer/trail_cursor.rs
-frontends/rioterm/src/renderer/views/files.rs
-frontends/rioterm/src/renderer/views/tunnels.rs
-frontends/rioterm/src/router/mod.rs
-frontends/rioterm/src/screen/chrome_input.rs
-frontends/rioterm/src/screen/chrome.rs
-frontends/rioterm/src/screen/hint_actions.rs
-frontends/rioterm/src/screen/keys.rs
-frontends/rioterm/src/screen/mod.rs
-frontends/rioterm/src/screen/render.rs
-frontends/rioterm/src/updater.rs
+crates/terminus-bridge/src/folder_diff.rs 797
+crates/terminus-bridge/src/ssh_transport.rs 774
+crates/terminus-bridge/tests/real_sshd_e2e.rs 788
+crates/terminus-bridge/tests/sftp_e2e.rs 791
+crates/terminus-bridge/tests/sftp_e2e_support/mock_server.rs 915
+crates/terminus-ui/src/connection.rs 638
+crates/terminus-ui/src/screens/files.rs 588
+crates/terminus-ui/src/shell/mod.rs 651
+crates/terminus-ui/src/theme.rs 532
+crates/terminus-ui/src/vault_unlock.rs 793
+crates/terminus-ui/src/views/files.rs 768
+crates/terminus-ui/src/views/settings/appearance.rs 750
+crates/terminus-ui/src/views/settings/keys.rs 822
+crates/terminus-update/src/lib.rs 919
+crates/terminus-update/tests/e2e.rs 667
+frontends/rioterm/src/bindings/mod.rs 1943
+frontends/rioterm/src/context/mod.rs 2159
+frontends/rioterm/src/context/renderable.rs 580
+frontends/rioterm/src/hints.rs 1178
+frontends/rioterm/src/layout/compute_tests.rs 782
+frontends/rioterm/src/layout/mod.rs 2076
+frontends/rioterm/src/mouse/mod.rs 515
+frontends/rioterm/src/renderer/components/feedback.rs 542
+frontends/rioterm/src/renderer/components/input.rs 620
+frontends/rioterm/src/renderer/components/list.rs 618
+frontends/rioterm/src/renderer/components/navigation.rs 553
+frontends/rioterm/src/renderer/components/overlay.rs 744
+frontends/rioterm/src/renderer/components/selection.rs 568
+frontends/rioterm/src/renderer/mod.rs 1577
+frontends/rioterm/src/renderer/screens/add_server.rs 695
+frontends/rioterm/src/renderer/trail_cursor.rs 736
+frontends/rioterm/src/renderer/views/files.rs 1036
+frontends/rioterm/src/renderer/views/tunnels.rs 567
+frontends/rioterm/src/router/mod.rs 1696
+frontends/rioterm/src/screen/chrome_input.rs 534
+frontends/rioterm/src/screen/chrome.rs 596
+frontends/rioterm/src/screen/hint_actions.rs 735
+frontends/rioterm/src/screen/keys.rs 1108
+frontends/rioterm/src/screen/mod.rs 1124
+frontends/rioterm/src/screen/render.rs 1034
+frontends/rioterm/src/updater.rs 1216
