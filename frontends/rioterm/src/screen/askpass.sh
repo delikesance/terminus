@@ -19,10 +19,11 @@ if [ -n "$asked" ] && [ -n "$TERMINUS_SSH_ASKPASS_FOR" ]; then
   esac
   host=$(lower "${asked##*@}")
   if [ "$host" != "$(lower "${want##*@}")" ]; then
-    # `ssh` names the host after its config (HostName), which may differ.
-    named=$(ssh -G -p "${TERMINUS_SSH_ASKPASS_PORT:-22}" -- "$want" 2>/dev/null |
-      awk '$1 == "hostname" { print $2; exit }')
-    [ "$host" = "$(lower "$named")" ] || exit 1
+    # `ssh` names the host after its config (HostName, or HostKeyAlias), which
+    # may differ from what was typed.
+    ssh -G -p "${TERMINUS_SSH_ASKPASS_PORT:-22}" -- "$want" 2>/dev/null |
+      awk '$1 == "hostname" || $1 == "hostkeyalias" { print $2 }' |
+      tr '[:upper:]' '[:lower:]' | grep -Fqx -- "$host" || exit 1
   fi
 fi
 cat "$TERMINUS_SSH_ASKPASS_FILE"

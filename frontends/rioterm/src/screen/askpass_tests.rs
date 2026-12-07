@@ -14,7 +14,8 @@ fn setup(name: &str) -> PathBuf {
     std::fs::write(
         dir.join("ssh"),
         "#!/bin/sh\nfor last; do :; done\n\
-         case $last in *alias) echo 'hostname 10.0.0.7';; esac\n",
+         case $last in *alias) echo 'hostname 10.0.0.7';; \
+         *keyed) echo 'hostname 10.0.0.8'; echo 'hostkeyalias stable-name';; esac\n",
     )
     .unwrap();
     use std::os::unix::fs::PermissionsExt;
@@ -62,6 +63,8 @@ fn the_destination_is_answered_however_ssh_names_it() {
         ("admin@db.example", "(admin@db.example) Password: "),
         ("db.example", "me@db.example's password: "),
         ("admin@alias", "admin@10.0.0.7's password: "),
+        ("admin@keyed", "admin@10.0.0.8's password: "),
+        ("admin@keyed", "admin@stable-name's password: "),
         ("me@corp@db.example", "me@corp@db.example's password: "),
         ("admin@db.example", "Enter passphrase for key '/tmp/key': "),
         ("admin@db.example", "Password: "),
