@@ -2,25 +2,11 @@
 # Only ever remove entries; a new advisory must fail CI.
 [advisories]
 ignore = [
-    "RUSTSEC-2026-0594", # cookie
-    "RUSTSEC-2026-0387", # crypto-bigint
-    "RUSTSEC-2026-0385", # ctutils
-    "RUSTSEC-2026-0620", # curve25519-dalek
     "RUSTSEC-2026-0459", # libsqlite3-sys
     "RUSTSEC-2023-0071", # rsa
     "RUSTSEC-2026-0492", # russh
     "RUSTSEC-2026-0495", # russh
-    "RUSTSEC-2026-0346", # rustls
-    "RUSTSEC-2026-0347", # rustls
-    "RUSTSEC-2026-0348", # rustls
-    "RUSTSEC-2026-0349", # rustls
-    "RUSTSEC-2026-0382", # rustls-webpki
-    "RUSTSEC-2026-0649", # serde_json
-    "RUSTSEC-2026-0650", # serde_json
     "RUSTSEC-2024-0363", # sqlx
-    "RUSTSEC-2026-0592", # url
-    "RUSTSEC-2026-0383", # webpki-root-certs
-    "RUSTSEC-2026-0381", # webpki-roots
     "RUSTSEC-2026-0367", # zip
     "RUSTSEC-2026-0368", # zip
     "RUSTSEC-2026-0369", # zip
