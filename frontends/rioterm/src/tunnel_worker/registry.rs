@@ -1,6 +1,7 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use super::args::friendly_error;
@@ -16,8 +17,33 @@ pub enum TunnelEvent {
 /// How long an exited `ssh` may take to hand over its last output.
 const OUTPUT_GRACE: Duration = Duration::from_millis(200);
 
+thread_local! {
+    /// Every `ssh` started by this thread (the UI thread), whichever window's
+    /// registry owns it.
+    static STARTED: RefCell<Vec<Weak<Mutex<Child>>>> = const { RefCell::new(Vec::new()) };
+}
+
+fn lock(child: &Mutex<Child>) -> MutexGuard<'_, Child> {
+    child.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn end(child: &Mutex<Child>) {
+    let mut child = lock(child);
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Kill the tunnels of every window: for the quit that skips `Drop`.
+pub fn stop_every_tunnel() {
+    STARTED.with_borrow_mut(|started| {
+        for child in started.drain(..).filter_map(|c| c.upgrade()) {
+            end(&child);
+        }
+    });
+}
+
 struct Proc {
-    child: Child,
+    child: Arc<Mutex<Child>>,
     started: Instant,
     stderr: Arc<Mutex<String>>,
     reader: Option<std::thread::JoinHandle<()>>,
@@ -80,8 +106,14 @@ impl TunnelRegistry {
         let mut child = cmd
             .spawn()
             .map_err(|e| format!("Could not start ssh: {e}"))?;
+        let pipe = child.stderr.take();
+        let child = Arc::new(Mutex::new(child));
+        STARTED.with_borrow_mut(|started| {
+            started.retain(|c| c.strong_count() > 0);
+            started.push(Arc::downgrade(&child));
+        });
         let stderr = Arc::new(Mutex::new(String::new()));
-        let reader = child.stderr.take().map(|mut pipe| {
+        let reader = pipe.map(|mut pipe| {
             let sink = stderr.clone();
             std::thread::spawn(move || {
                 use std::io::Read;
@@ -116,9 +148,8 @@ impl TunnelRegistry {
     /// Kill and reap the process of `id`; false when there was none.
     pub fn stop(&mut self, id: &str) -> bool {
         match self.procs.remove(id) {
-            Some(mut p) => {
-                let _ = p.child.kill();
-                let _ = p.child.wait();
+            Some(p) => {
+                end(&p.child);
                 true
             }
             None => false,
@@ -149,7 +180,7 @@ impl TunnelRegistry {
     }
 
     pub fn pid(&self, id: &str) -> Option<u32> {
-        self.procs.get(id).map(|p| p.child.id())
+        self.procs.get(id).map(|p| lock(&p.child).id())
     }
 
     /// How long the process of `id` has been alive.
@@ -162,7 +193,8 @@ impl TunnelRegistry {
         let mut events = Vec::new();
         let mut gone = Vec::new();
         for (id, p) in self.procs.iter_mut() {
-            match p.child.try_wait() {
+            let state = lock(&p.child).try_wait();
+            match state {
                 Ok(Some(status)) => {
                     // The reader thread usually has the last line in flight:
                     // give it until a later poll, never wait here.
@@ -185,8 +217,7 @@ impl TunnelRegistry {
                     }
                 }
                 Err(err) => {
-                    let _ = p.child.kill();
-                    let _ = p.child.wait();
+                    end(&p.child);
                     events.push(TunnelEvent::Exited {
                         id: id.clone(),
                         message: format!("Lost track of the ssh process: {err}"),
