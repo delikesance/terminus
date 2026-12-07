@@ -1,3 +1,6 @@
+use std::pin::Pin;
+use std::task::{Context, Poll};
+
 use tokio::time::timeout;
 
 use crate::error::{Error, Result};
@@ -150,15 +153,61 @@ impl SftpSession {
     {
         // Relay through a bounded in-memory pipe: the reader side fills it
         // chunk by chunk while `write_from` drains it into the temp file.
-        let (mut tx, mut rx) = tokio::io::duplex(TRANSFER_CHUNK * 4);
+        let (mut tx, rx) = tokio::io::duplex(TRANSFER_CHUNK * 4);
+        let (complete, completed) = tokio::sync::oneshot::channel();
         let read = async {
             let copied = self.read_into(from_path, &mut tx, |_| {}).await;
+            if copied.is_ok() {
+                let _ = complete.send(());
+            }
             drop(tx);
             copied
         };
-        let write = dest.write_from(to_path, &mut rx, on_progress);
-        let (read, written) = tokio::join!(read, write);
-        read?;
+        let write = async {
+            let mut source = Relay {
+                pipe: rx,
+                completed,
+                truncated: false,
+            };
+            let written = dest.write_from(to_path, &mut source, on_progress).await;
+            // Dropping `source` here closes the pipe, so a reader blocked on
+            // a full one fails instead of waiting for a writer that gave up.
+            (written, source.truncated)
+        };
+        let (read, (written, truncated)) = tokio::join!(read, write);
+        if truncated {
+            read?;
+        }
         written
+    }
+}
+
+/// The writing end of [`SftpSession::copy_to`]'s pipe. A closed pipe is only
+/// the end of the file when the reader said it got all of it; otherwise it is
+/// an error, so the partial copy never replaces the destination.
+struct Relay {
+    pipe: tokio::io::DuplexStream,
+    completed: tokio::sync::oneshot::Receiver<()>,
+    truncated: bool,
+}
+
+impl tokio::io::AsyncRead for Relay {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        let before = buf.filled().len();
+        match Pin::new(&mut self.pipe).poll_read(cx, buf) {
+            Poll::Ready(Ok(())) if buf.filled().len() == before => {
+                // `Ok` was sent before the pipe closed, if it was sent at all.
+                if self.completed.try_recv().is_ok() {
+                    return Poll::Ready(Ok(()));
+                }
+                self.truncated = true;
+                Poll::Ready(Err(std::io::Error::other("source read failed")))
+            }
+            other => other,
+        }
     }
 }
