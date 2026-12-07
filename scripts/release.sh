@@ -333,8 +333,10 @@ if ! command -v gh >/dev/null 2>&1; then
 fi
 
 gh_flags=(--repo "$REPO")
-[[ "$DRAFT" == "1" ]] && gh_flags+=(--draft)
-[[ "$PRERELEASE" == "1" ]] && gh_flags+=(--prerelease)
+# Only `gh release create` knows these two.
+create_flags=()
+[[ "$DRAFT" == "1" ]] && create_flags+=(--draft)
+[[ "$PRERELEASE" == "1" ]] && create_flags+=(--prerelease)
 
 if gh release view "$TAG" "${gh_flags[@]}" >/dev/null 2>&1; then
     echo "Release $TAG exists; replacing its assets (--replace)."
@@ -352,6 +354,7 @@ else
     else
         gh_flags+=(--target "$(git rev-parse HEAD)")
     fi
+    gh_flags+=("${create_flags[@]}")
 
     echo "Creating release $TAG."
     if [[ -n "$NOTES" ]]; then
