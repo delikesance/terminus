@@ -53,6 +53,34 @@ pub(super) async fn transfer_folder(
     }
 
     // --- paths with a local side ---
+    // The archive paths below write over whatever is there: ask first.
+    let (exists, dest) = if to_remote {
+        let conn =
+            conn_ref(left, right, to_side).ok_or_else(|| not_connected(to_side))?;
+        let dest = join_remote(to_cwd, name);
+        (conn.exists(&dest).await.map_err(|e| e.to_string())?, dest)
+    } else {
+        let dest = PathBuf::from(to_cwd).join(name);
+        (dest.symlink_metadata().is_ok(), dest.display().to_string())
+    };
+    if exists {
+        drain_stale_conflicts(conflicts);
+        let decision = ask_conflict(
+            conflicts,
+            events,
+            wake,
+            &mut ConflictPolicy::default(),
+            &mut 1,
+            ConflictKind::Directory,
+            name,
+            if from_remote { from_path } else { &dest },
+            if from_remote { &dest } else { from_path },
+        )
+        .await?;
+        if decision == ConflictAction::Keep {
+            return Ok(());
+        }
+    }
     // Local → remote: check write access first so Permission Denied is not
     // masked by a later "no unzip" failure (e.g. uploading into /etc/nixos).
     if !from_remote && to_remote {
