@@ -54,6 +54,7 @@ Options:
   --prerelease     Mark the GitHub release as pre-release
   --replace        Replace the files of an already-published release
   --no-bump        Do not bump the version past the latest git tag
+                   (a bump stops the run: commit and push it first)
   --title <title>  Release title (default: Terminus $TAG)
   --notes <text>   Release body; omit to auto-generate notes
   -h, --help       Show this help
@@ -89,9 +90,20 @@ auto_bump_version() {
     next="${latest%.*}.$(( ${latest##*.} + 1 ))"
     echo "release.sh: Cargo is at $VERSION, latest tag is v$latest: bumping to $next"
     sh misc/prepare-release.sh "$next"
-    VERSION="$next"
-    TAG="v$VERSION"
+    # Stop here: the release is cut from a commit, and this bump is not in one.
+    echo "release.sh: review and commit the bump, push it, then run again." >&2
+    exit 1
 }
+
+# The tag points at HEAD, so what gets built must be what is committed. The
+# assignment is on its own line so that a failing git stops the script.
+if [[ "$BUILD_ONLY" == "0" ]]; then
+    changes="$(git status --porcelain --untracked-files=no)"
+    if [[ -n "$changes" ]]; then
+        echo "release.sh: uncommitted changes; commit and push them first." >&2
+        exit 1
+    fi
+fi
 
 if [[ "$BUMP" == "1" && "$BUILD_ONLY" == "0" && "$REPLACE" == "0" ]]; then
     auto_bump_version
@@ -114,6 +126,23 @@ if [[ "$BUILD_ONLY" == "0" && "$REPLACE" == "0" ]] && command -v gh >/dev/null 2
     echo "  Bump the version first:  misc/prepare-release.sh <next version>" >&2
     echo "  (or pass --replace to overwrite that release's files)" >&2
     exit 1
+fi
+
+# A tag that already exists, here or on GitHub, is what the release would point
+# at: it must be the commit being built.
+if [[ "$BUILD_ONLY" == "0" ]]; then
+    head_commit="$(git rev-parse HEAD)"
+    local_tag="$(git rev-parse --quiet --verify "refs/tags/$TAG^{commit}" || true)"
+    remote_refs="$(git ls-remote "$GITHUB_REMOTE_URL" "refs/tags/$TAG" "refs/tags/$TAG^{}")"
+    # An annotated tag lists its commit last, as `^{}`.
+    remote_tag="$(printf '%s\n' "$remote_refs" | awk 'NF { commit = $1 } END { print commit }')"
+    for tagged in "$local_tag" "$remote_tag"; do
+        if [[ -n "$tagged" && "$tagged" != "$head_commit" ]]; then
+            echo "release.sh: tag $TAG points at ${tagged:0:12}, not at HEAD." >&2
+            echo "  Check out that commit, or bump the version." >&2
+            exit 1
+        fi
+    done
 fi
 
 # Fat LTO (Cargo.toml [profile.release]) can sit in the final link for an
