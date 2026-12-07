@@ -133,32 +133,18 @@ pub(super) async fn transfer_folder_differential_to_local(
                 .await?;
                 if decision == ConflictAction::Overwrite {
                     let folder_name = relative.rsplit('/').next().unwrap_or(&relative);
-                    let extract_cwd = if let Some(parent) = Path::new(&relative).parent()
-                    {
-                        if parent.as_os_str().is_empty() {
-                            local_root.to_path_buf()
-                        } else {
-                            join_rel_path(local_root, &parent.to_string_lossy())
-                        }
-                    } else {
-                        local_root.to_path_buf()
-                    };
-                    if local.exists() {
-                        tokio::fs::remove_dir_all(&local)
-                            .await
-                            .map_err(|e| e.to_string())?;
-                    }
-                    tokio::fs::create_dir_all(&extract_cwd)
+                    let remote = remote.as_str();
+                    replace_local_dir(&local, |staging| async move {
+                        zip_remote_subtree_to_local(
+                            conn,
+                            remote,
+                            folder_name,
+                            &staging,
+                            events,
+                            wake,
+                        )
                         .await
-                        .map_err(|e| e.to_string())?;
-                    zip_remote_subtree_to_local(
-                        conn,
-                        &remote,
-                        folder_name,
-                        &extract_cwd,
-                        events,
-                        wake,
-                    )
+                    })
                     .await?;
                 }
             }

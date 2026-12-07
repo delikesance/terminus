@@ -228,7 +228,6 @@ pub(super) async fn transfer_folder_differential_remote_to_remote(
                     } else {
                         dest_root.clone()
                     };
-                    let _ = to.remove_recursive(&dest).await;
                     let mut acc = String::new();
                     for part in dest_parent.split('/').filter(|p| !p.is_empty()) {
                         acc = if acc.is_empty() {
@@ -239,27 +238,37 @@ pub(super) async fn transfer_folder_differential_remote_to_remote(
                         let _ = to.mkdir(&acc).await;
                     }
                     let staging = staging_dir.join(format!("z-{}", uuid::Uuid::new_v4()));
-                    let kind = try_remote_pack_to_local(
-                        from,
-                        &remote,
-                        folder_name,
-                        &staging,
-                        events,
-                        wake,
-                    )
-                    .await?;
-                    let archive = staging_with_ext(&staging, kind);
-                    remote_extract_uploaded(
+                    let (remote, staging) = (remote.as_str(), staging.as_path());
+                    replace_remote_dir(
                         to,
-                        &archive,
                         &dest_parent,
                         folder_name,
-                        kind,
-                        events,
-                        wake,
+                        |into| async move {
+                            let kind = try_remote_pack_to_local(
+                                from,
+                                remote,
+                                folder_name,
+                                staging,
+                                events,
+                                wake,
+                            )
+                            .await?;
+                            let archive = staging_with_ext(staging, kind);
+                            let sent = remote_extract_uploaded(
+                                to,
+                                &archive,
+                                &into,
+                                folder_name,
+                                kind,
+                                events,
+                                wake,
+                            )
+                            .await;
+                            let _ = tokio::fs::remove_file(&archive).await;
+                            sent
+                        },
                     )
                     .await?;
-                    let _ = tokio::fs::remove_file(&archive).await;
                 }
             }
         }
