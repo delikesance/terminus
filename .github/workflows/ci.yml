@@ -1,6 +1,5 @@
-# Check formatting on every pull request and on pushes to `development`.
-# Build and tests run locally in the pre-commit hook instead of on the
-# runners, which kept every PR waiting several minutes.
+# Format, file budget, build and tests, on every pull request and on pushes
+# to `development` (those pushes also warm the cache pull requests restore).
 
 name: CI
 
@@ -32,3 +31,43 @@ jobs:
 
       - name: Check formatting
         run: cargo fmt --all -- --check
+
+  test:
+    name: Build and test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake clang libclang-dev pkg-config glslang-tools \
+            libfontconfig1-dev libfreetype6-dev libkrb5-dev libssl-dev libx11-dev \
+            libxcursor-dev libxi-dev libxrandr-dev libxcb1-dev libwayland-dev \
+            libxkbcommon-dev libgl1-mesa-dev libvulkan-dev musl-tools \
+            openssh-server openssh-client zsh zip unzip
+
+      - name: Install Rust toolchain
+        run: |
+          rustup toolchain install
+          rustup target add x86_64-unknown-linux-musl
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      # Must come first: terminus-bridge embeds this binary and silently
+      # embeds an empty file when it is missing.
+      - name: Build the static walk helper
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: -C target-feature=+crt-static -C link-arg=-static
+        run: |
+          cargo build --locked --release -p terminus-walk --target x86_64-unknown-linux-musl
+          test -s target/x86_64-unknown-linux-musl/release/terminus-walk
+
+      - name: Test Terminus crates
+        run: >-
+          cargo test --locked --no-fail-fast
+          -p terminus-core -p terminus-bridge -p terminus-ui
+          -p terminus-update -p terminus-walk -p rioterm

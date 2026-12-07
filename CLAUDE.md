@@ -27,7 +27,7 @@ cargo fmt --all -- --check
 scripts/check-file-size.sh
 ```
 
-- CI (`.github/workflows/ci.yml`) runs only rustfmt and the file-size check. Build and tests are your job locally (its comment mentions a pre-commit hook, but none is versioned).
+- CI (`.github/workflows/ci.yml`) runs rustfmt, the file-size check, and build + tests of the Terminus crates and `rioterm`. Clippy is not run there: that stays your job locally.
 - `make lint` / `make test` use `--all-features -D warnings` across the whole workspace, upstream crates included. Don't expect them to be clean; check your own crates for new warnings.
 - `real_sshd_e2e` is skipped unless `TERMINUS_E2E_SSHD=host:port` is set (see the file header).
 - Other Makefile targets are largely upstream Rio (macOS, `target/release/rio`).
