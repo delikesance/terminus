@@ -80,13 +80,15 @@ pub(super) fn connect_options_for_host(
 pub(super) fn open_path_with_default_app(path: &Path) {
     #[cfg(target_os = "macos")]
     {
-        if let Err(err) = std::process::Command::new("open").arg(path).spawn() {
+        let mut opener = std::process::Command::new("open");
+        if let Err(err) = crate::platform::spawn_reaped(opener.arg(path)) {
             tracing::warn!(error = %err, path = %path.display(), "failed to open edited file");
         }
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        if let Err(err) = std::process::Command::new("xdg-open").arg(path).spawn() {
+        let mut opener = std::process::Command::new("xdg-open");
+        if let Err(err) = crate::platform::spawn_reaped(opener.arg(path)) {
             tracing::warn!(error = %err, path = %path.display(), "failed to open edited file");
         }
     }

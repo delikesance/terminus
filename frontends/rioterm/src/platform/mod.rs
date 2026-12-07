@@ -43,6 +43,20 @@ pub fn shell_escape(s: &str) -> String {
     escaped
 }
 
+/// Spawn a fire-and-forget helper (`open`, `xdg-open`) and wait for it off the
+/// calling thread, so that it does not stay a zombie. Returns its pid.
+#[cfg(not(windows))]
+pub fn spawn_reaped(command: &mut std::process::Command) -> std::io::Result<u32> {
+    let mut child = command.spawn()?;
+    let pid = child.id();
+    std::thread::Builder::new()
+        .name("terminus-reaper".into())
+        .spawn(move || {
+            let _ = child.wait();
+        })?;
+    Ok(pid)
+}
+
 /// `$'...'` quoting (bash, zsh, ksh), with control characters spelled out.
 fn ansi_c_quote(s: &str) -> String {
     let mut quoted = String::from("$'");
@@ -141,5 +155,17 @@ mod tests {
         };
         assert_eq!(run("bash"), (true, name.to_string()));
         assert!(run("sh").0, "{escaped}");
+    }
+
+    /// A zombie still answers `kill(pid, 0)`: only a waited-on child does not.
+    #[cfg(unix)]
+    #[test]
+    fn a_launched_opener_is_waited_on() {
+        let pid = super::spawn_reaped(&mut std::process::Command::new("true")).unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while unsafe { libc::kill(pid as i32, 0) } == 0 {
+            assert!(std::time::Instant::now() < end, "{pid} is still a zombie");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 }
