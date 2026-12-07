@@ -150,3 +150,26 @@ async fn add_host_probe_refuses_unknown_host_keys_before_auth() {
     assert!(!accepted);
     assert!(matches!(decision, Some(HostKeyOutcome::Refused { .. })));
 }
+
+/// We trust no certificate authority: even a policy that accepts any key must
+/// not take a host certificate.
+#[tokio::test]
+async fn a_host_certificate_is_refused() {
+    // `ssh-keygen -s ca -h -n h.test`, for throwaway keys; public data only.
+    let certificate = russh::keys::Certificate::from_openssh(
+        "ssh-ed25519-cert-v01@openssh.com AAAAIHNzaC1lZDI1NTE5LWNlcnQtdjAxQG9wZW5zc2guY29tAAAAIHcF4XrS3+fC1wJNJaVq2KNkEXG1U7WXev2OlJQfaQT7AAAAIA86AFY/7AXC4dYtxXT8XeCHH3imprhxeFHfWQZrNZX2AAAAAAAAAAAAAAACAAAABmgudGVzdAAAAAoAAAAGaC50ZXN0AAAAAAAAAAD//////////wAAAAAAAAAAAAAAAAAAADMAAAALc3NoLWVkMjU1MTkAAAAgb8SS+A386BGC/3A9JU6mGTqbMBJsUTaCE7maZmZr1bQAAABTAAAAC3NzaC1lZDI1NTE5AAAAQFZmn8sXCtvV5NOAL9F8K8SBkGtM7FBHjJoE2dFYlI5Alrza81waThaxKCkdyxPHVf8SkH/waX2HfiJ2Xd/Usgo=",
+    )
+    .unwrap();
+    let mut handler = ClientHandler {
+        host: "h.test".into(),
+        port: 22,
+        policy: HostKeyPolicy::AcceptAll,
+        known_hosts: temp_known_hosts("certificate"),
+        outcome: Arc::new(Mutex::new(None)),
+    };
+    let presented = russh::keys::PublicKeyOrCertificate::Certificate(certificate);
+    let accepted = client::Handler::check_server_key(&mut handler, &presented)
+        .await
+        .unwrap();
+    assert!(!accepted);
+}
