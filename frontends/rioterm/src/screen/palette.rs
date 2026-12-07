@@ -272,11 +272,13 @@ impl Screen<'_> {
     pub(super) fn open_url(url: &str) {
         #[cfg(target_os = "macos")]
         {
-            let _ = std::process::Command::new("open").arg(url).spawn();
+            let mut opener = std::process::Command::new("open");
+            let _ = crate::platform::spawn_reaped(opener.arg(url));
         }
         #[cfg(not(any(target_os = "macos", windows)))]
         {
-            let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+            let mut opener = std::process::Command::new("xdg-open");
+            let _ = crate::platform::spawn_reaped(opener.arg(url));
         }
         #[cfg(windows)]
         shell_execute_open(url);
