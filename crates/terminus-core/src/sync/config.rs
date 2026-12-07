@@ -6,7 +6,7 @@ use uuid::Uuid;
 use crate::error::{Error, Result};
 
 /// Sync endpoint configuration. Persisted in the local store.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct SyncConfig {
     /// Master switch; `false` disables every sync run.
     pub enabled: bool,

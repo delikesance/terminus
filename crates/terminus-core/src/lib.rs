@@ -7,6 +7,7 @@ pub mod machine;
 pub mod managed_key;
 pub mod models;
 pub mod os_detect;
+mod redact;
 pub mod saved_tabs;
 pub mod sftp;
 pub mod shell_integration;
