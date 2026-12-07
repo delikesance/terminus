@@ -1,4 +1,4 @@
-use argon2::{Algorithm, Argon2, Params, Version};
+use argon2::{Algorithm, Argon2, Block, Params, Version};
 use base64::Engine as _;
 use chacha20poly1305::aead::{Aead, KeyInit, OsRng};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
@@ -358,8 +358,15 @@ fn derive_dek(passphrase: &str, salt: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
         .map_err(|e| Error::VaultError(format!("argon2 params: {e}")))?;
     let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
     let mut dek = Zeroizing::new(vec![0u8; DEK_LEN]);
+    let block_count = argon2.params().block_count();
+    let mut memory = Zeroizing::new(vec![Block::default(); block_count]);
     argon2
-        .hash_password_into(passphrase.as_bytes(), salt, &mut dek)
+        .hash_password_into_with_memory(
+            passphrase.as_bytes(),
+            salt,
+            &mut dek,
+            memory.as_mut_slice(),
+        )
         .map_err(|e| Error::VaultError(format!("argon2 kdf: {e}")))?;
     Ok(dek)
 }
@@ -374,6 +381,13 @@ mod tests {
         let key: zeroize::Zeroizing<Vec<u8>> =
             derive_dek("passphrase", &[0; SALT_LEN]).unwrap();
         assert_eq!(key.len(), DEK_LEN);
+    }
+
+    /// Argon2's working memory is derived from the passphrase: wipeable too.
+    #[test]
+    fn argon2_working_memory_can_be_wiped() {
+        fn wipeable<T: zeroize::Zeroize>() {}
+        wipeable::<argon2::Block>();
     }
 
     #[test]
