@@ -91,31 +91,39 @@ impl Screen<'_> {
         }
     }
 
+    /// Encoding a large image takes long enough to freeze the window, so it
+    /// happens on the thread that saves or uploads the file.
     fn paste_image(&mut self, image: ClipboardImage) {
-        let png = match encode_png(&image) {
-            Ok(png) => png,
-            Err(err) => {
-                self.report_paste_failure(&format!("Image paste failed: {err}"));
-                return;
+        let name = paste_file_name(chrono::Local::now());
+        let started = match self.paste_target() {
+            PasteTarget::Ssh(id) => self.upload_pasted_image(&id, name, image),
+            target => {
+                let wsl = target == PasteTarget::Wsl;
+                // As `Screen::paste` does, while we are still on the UI thread.
+                if self.get_mode().contains(Mode::BRACKETED_PASTE) {
+                    self.scroll_bottom_when_cursor_not_visible();
+                    self.clear_selection();
+                }
+                self.paste_later("Image paste failed", move || {
+                    local_paste(&image, &name, wsl)
+                })
             }
         };
-        let name = paste_file_name(chrono::Local::now());
-        match self.paste_target() {
-            PasteTarget::Ssh(id) => {
-                if let Err(err) = self.upload_pasted_image(&id, &name, png) {
-                    self.report_paste_failure(&format!("Image paste failed: {err}"));
-                }
-            }
-            target => match save_local_paste(&png, &name) {
-                Ok(path) => {
-                    let text = local_path_text(&path, target == PasteTarget::Wsl);
-                    self.paste(&text, true);
-                }
-                Err(err) => {
-                    self.report_paste_failure(&format!("Image paste failed: {err}"))
-                }
-            },
+        if let Err(err) = started {
+            self.report_paste_failure(&format!("Image paste failed: {err}"));
         }
+    }
+
+    /// Type into this tab the text `work` returns, once it is done.
+    fn paste_later(
+        &mut self,
+        label: &'static str,
+        work: impl FnOnce() -> Result<String, String> + Send + 'static,
+    ) -> Result<(), String> {
+        let bracketed = self.get_mode().contains(Mode::BRACKETED_PASTE);
+        let input = self.context_manager.current().messenger.channel.clone();
+        let report = self.paste_errors.reporter();
+        paste_upload_result(label, input, bracketed, report, work)
     }
 
     pub(crate) fn report_paste_failure(&mut self, message: &str) {
@@ -123,20 +131,17 @@ impl Screen<'_> {
         self.chrome.panel.error = Some(message.to_string());
     }
 
-    /// Copy `png` to `/tmp/<name>` on the tab's host, then paste that path
-    /// into the tab.
+    /// Copy the image to `/tmp/<name>` on the tab's host, then paste that
+    /// path into the tab.
     fn upload_pasted_image(
         &mut self,
         id: &str,
-        name: &str,
-        png: Vec<u8>,
+        name: String,
+        image: ClipboardImage,
     ) -> Result<(), String> {
         let ssh = self.ssh_upload_for(id)?;
-        let name = name.to_string();
-        let bracketed = self.get_mode().contains(Mode::BRACKETED_PASTE);
-        let input = self.context_manager.current().messenger.channel.clone();
-        let report = self.paste_errors.reporter();
-        paste_upload_result("Image upload failed", input, bracketed, report, move || {
+        self.paste_later("Image upload failed", move || {
+            let png = encode_png(&image)?;
             upload_file(&ssh, &name, std::io::Cursor::new(png))
         })
     }
@@ -186,6 +191,12 @@ fn save_local_paste(png: &[u8], name: &str) -> Result<PathBuf, String> {
     let path = dir.join(name);
     write_private_file(&path, png)?;
     Ok(path)
+}
+
+/// Encode and save the image; returns the text to type into the tab.
+fn local_paste(image: &ClipboardImage, name: &str, wsl: bool) -> Result<String, String> {
+    let path = save_local_paste(&encode_png(image)?, name)?;
+    Ok(local_path_text(&path, wsl))
 }
 
 /// Delete pasted images in `dir` last written more than `max_age` ago.
@@ -346,6 +357,23 @@ mod tests {
         let decoded = image_rs::load_from_memory(&png).unwrap().to_rgba8();
         assert_eq!((decoded.width(), decoded.height()), (2, 1));
         assert_eq!(decoded.into_raw(), image.rgba);
+    }
+
+    /// Everything slow about a local image paste, runnable off the UI thread.
+    #[test]
+    fn a_local_paste_saves_the_png_and_returns_its_path() {
+        let image = ClipboardImage {
+            width: 1,
+            height: 1,
+            rgba: vec![1, 2, 3, 255],
+        };
+        let name = format!("{PASTE_PREFIX}test-{}.png", std::process::id());
+        let work = move || local_paste(&image, &name, false);
+        let text = std::thread::spawn(work).join().unwrap().unwrap();
+        let path = text.trim().trim_matches(['\'', '"']);
+        let decoded = image_rs::open(path).unwrap().to_rgba8();
+        assert_eq!(decoded.into_raw(), [1, 2, 3, 255]);
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]
