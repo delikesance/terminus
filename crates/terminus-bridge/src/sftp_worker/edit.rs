@@ -211,8 +211,12 @@ pub(super) async fn poll_edit_sessions(
             }
             Err(err) => {
                 session.dirty = true;
+                // Report once: `Failed` also clears the UI's transfer state,
+                // which silent retries must not keep doing.
+                if session.failures == 0 {
+                    emit(events, wake, SftpEvent::Failed(err));
+                }
                 session.failures = session.failures.saturating_add(1);
-                emit(events, wake, SftpEvent::Failed(err));
             }
         }
     }

@@ -43,7 +43,8 @@ async fn a_failed_upload_is_retried_with_a_pause() {
     assert_eq!(poll(&mut sessions, 3).await, 1);
     assert!(sessions[0].dirty, "the save is still pending");
     assert_eq!(poll(&mut sessions, 2).await, 0, "not retried at once");
-    assert_eq!(poll(&mut sessions, 4).await, 1, "but retried");
+    assert_eq!(poll(&mut sessions, 4).await, 0, "reported only once");
+    assert_eq!(sessions[0].failures, 2, "but retried");
 }
 
 #[test]
