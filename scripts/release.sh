@@ -196,9 +196,13 @@ if [[ "$LINUX_ONLY" == "0" ]]; then
     echo "=== Windows x86_64: cargo xwin build --release -p rioterm --target x86_64-pc-windows-msvc --features wgpu ==="
     export XWIN_CACHE_DIR="${XWIN_CACHE_DIR:-$ROOT/.dev/xwin-cache}"
     mkdir -p "$XWIN_CACHE_DIR"
-    # Linux binary run on the servers; terminus-bridge embeds it at build time.
-    rustup target add x86_64-unknown-linux-musl
-    cargo build --locked --release -p terminus-walk --target x86_64-unknown-linux-musl
+    # terminus-bridge embeds the Linux helper run on servers. The release shell
+    # has no musl toolchain, so take the one built (and checked to be static)
+    # in the Linux release image.
+    TERMINUS_HELPER_ONLY=1 bash "$ROOT/scripts/build-linux-release.sh"
+    install -D -m 755 \
+        "$ROOT/target/linux-release/x86_64-unknown-linux-musl/release/terminus-walk" \
+        "${CARGO_TARGET_DIR:-$ROOT/target}/x86_64-unknown-linux-musl/release/terminus-walk"
     TERMINUS_REQUIRE_WALK=1 \
         cargo xwin build --release -p rioterm --target x86_64-pc-windows-msvc --features wgpu
 
