@@ -140,7 +140,8 @@ impl SftpSession {
     ///
     /// Each read/write is bounded by [`Self::timeout`]; the overall copy may
     /// run longer than one budget (progress via `on_progress(bytes_copied)`).
-    /// The destination is replaced only once the copy completed.
+    /// The destination is replaced only once the copy completed, except where
+    /// it has to be written in place.
     pub async fn copy_to<F>(
         &self,
         from_path: &str,
@@ -151,6 +152,9 @@ impl SftpSession {
     where
         F: FnMut(u64),
     {
+        // Some destinations are written in place, truncated before the first
+        // byte arrives: make sure the source can be opened before that.
+        drop(self.open_read(from_path).await?);
         // Relay through a bounded in-memory pipe: the reader side fills it
         // chunk by chunk while `write_from` drains it into the temp file.
         let (mut tx, rx) = tokio::io::duplex(TRANSFER_CHUNK * 4);

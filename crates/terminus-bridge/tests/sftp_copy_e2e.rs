@@ -97,3 +97,29 @@ async fn a_complete_copy_still_replaces_the_destination() {
     assert_eq!(std::fs::read(server.root.join("dst.bin")).unwrap(), payload);
     server.shutdown();
 }
+
+/// A file in a directory we cannot add to is written in place, which truncates
+/// it up front.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unreadable_source_does_not_empty_an_in_place_destination() {
+    use std::os::unix::fs::PermissionsExt;
+    let server = try_spawn().expect("mock server");
+    let locked = server.root.join("locked");
+    std::fs::create_dir(&locked).unwrap();
+    std::fs::write(locked.join("precious.txt"), b"keep me").unwrap();
+    let mode = |m| std::fs::Permissions::from_mode(m);
+    std::fs::set_permissions(&locked, mode(0o555)).unwrap();
+    let (from, to) = (connect(&server).await, connect(&server).await);
+
+    let result = from
+        .session()
+        .copy_to("/missing.txt", to.session(), "/locked/precious.txt", |_| {})
+        .await;
+
+    let kept = std::fs::read(locked.join("precious.txt")).unwrap();
+    std::fs::set_permissions(&locked, mode(0o755)).unwrap();
+    assert!(result.is_err());
+    assert_eq!(kept, b"keep me");
+    server.shutdown();
+}
