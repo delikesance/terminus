@@ -94,10 +94,7 @@ pub fn hash_paths(root: &Path, rels: &[String]) -> Result<DigestMap, String> {
     let results: Result<Vec<_>, String> = rels
         .par_iter()
         .map(|rel| {
-            if rel.starts_with('/')
-                || rel.contains('\0')
-                || rel.split('/').any(|p| p == "..")
-            {
+            if !is_safe_rel(rel) {
                 return Err(format!("unsafe path: {rel}"));
             }
             let path = join_rel(&root, rel);
@@ -106,6 +103,15 @@ pub fn hash_paths(root: &Path, rels: &[String]) -> Result<DigestMap, String> {
         })
         .collect();
     Ok(results?.into_iter().collect())
+}
+
+/// A relative path that stays under whatever root it is joined to. Windows
+/// also gives `\\` and `:` a meaning that can leave the root.
+fn is_safe_rel(rel: &str) -> bool {
+    !(rel.starts_with('/')
+        || rel.contains('\0')
+        || rel.split('/').any(|p| p == "..")
+        || (cfg!(windows) && rel.contains(['\\', ':'])))
 }
 
 fn join_rel(root: &Path, relative: &str) -> PathBuf {
@@ -145,6 +151,9 @@ pub fn parse_meta(text: &str) -> Result<MetaMap, String> {
         };
         if rel.is_empty() {
             continue;
+        }
+        if !is_safe_rel(rel) {
+            return Err(format!("unsafe path: {rel}"));
         }
         let size: u64 = sz
             .parse()
@@ -188,6 +197,9 @@ pub fn parse_digests(text: &str) -> Result<DigestMap, String> {
         };
         if rel.is_empty() || hex.len() != 64 {
             continue;
+        }
+        if !is_safe_rel(rel) {
+            return Err(format!("unsafe path: {rel}"));
         }
         let mut digest = [0u8; 32];
         for i in 0..32 {
@@ -309,5 +321,18 @@ mod tests {
         }
         let map = hash_paths(dir.path(), &rels).unwrap();
         assert_eq!(map.len(), 256);
+    }
+
+    #[test]
+    fn manifests_naming_paths_outside_the_root_are_rejected() {
+        let digest = "0".repeat(64);
+        for rel in ["../x", "a/../../x", "..", "/etc/passwd", "a\0b"] {
+            let meta = format!("v{TOOL_VERSION}\n1\t-\t{rel}\n");
+            assert!(parse_meta(&meta).is_err(), "meta accepted {rel:?}");
+            let digests = format!("v{TOOL_VERSION}\n{digest}\t{rel}\n");
+            assert!(parse_digests(&digests).is_err(), "digests accepted {rel:?}");
+        }
+        let meta = format!("v{TOOL_VERSION}\n1\t-\ta/..b/c..\n");
+        assert!(parse_meta(&meta).unwrap().contains_key("a/..b/c.."));
     }
 }
