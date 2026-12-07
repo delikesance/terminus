@@ -27,7 +27,7 @@ pub(super) fn client_config(opts: &SshConnectOptions) -> client::Config {
 }
 
 /// Credentials used to authenticate a session.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct SshAuth {
     /// Remote user name.
     pub username: String,
