@@ -4,7 +4,7 @@ use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::Path;
 use std::process::Command;
 
-use super::walk_remote::prepare_helper_script;
+use super::walk_remote::{parse_helper_report, prepare_helper_script};
 
 const NAME: &str = "terminus-walk-0123456789abcdef";
 
@@ -18,9 +18,9 @@ fn run(tmp: &Path) -> Result<(bool, std::path::PathBuf), String> {
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).into_owned());
     }
-    let line = String::from_utf8(out.stdout).unwrap();
-    let (have, dir) = line.trim_end().split_once(' ').unwrap();
-    Ok((have == "1", dir.into()))
+    let report = String::from_utf8(out.stdout).unwrap();
+    let (have, dir) = parse_helper_report(&report).unwrap();
+    Ok((have, dir.into()))
 }
 
 fn mode(path: &Path) -> u32 {
@@ -57,13 +57,37 @@ fn a_file_planted_in_the_shared_tmp_is_never_reused() {
 }
 
 #[test]
-fn a_symlinked_helper_directory_is_refused() {
+fn a_squatted_directory_is_avoided_not_used() {
     let tmp = scratch("symlink");
     let (_, dir) = run(&tmp).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
     let elsewhere = scratch("elsewhere");
     symlink(&elsewhere, &dir).unwrap();
-    assert!(run(&tmp).unwrap_err().contains("unsafe"));
+    let (reusable, other) = run(&tmp).unwrap();
+    assert!(!reusable);
+    assert_ne!(other, dir);
+    assert!(other.starts_with(&tmp));
+    assert_eq!(mode(&other), 0o700);
+    assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
+}
+
+#[test]
+fn startup_file_chatter_does_not_corrupt_the_report() {
+    let report = "Welcome to the server\n1 /tmp/terminus-walk-1000\n";
+    assert_eq!(
+        parse_helper_report(report),
+        Some((true, "/tmp/terminus-walk-1000"))
+    );
+    assert_eq!(parse_helper_report("Welcome to the server\n"), None);
+}
+
+#[test]
+fn the_script_survives_a_non_posix_login_shell() {
+    // sshd hands the command to the login shell: fish and csh only get a
+    // single line invoking `sh`.
+    let command = prepare_helper_script("/tmp", NAME);
+    assert!(command.starts_with("sh -c '"), "{command}");
+    assert!(!command.contains('\n'), "{command}");
 }
 
 #[test]

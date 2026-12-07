@@ -113,33 +113,45 @@ async fn walk_binary_bytes() -> Result<Vec<u8>, String> {
     Ok(bytes.to_vec())
 }
 
-/// Shell script preparing the per-user helper directory under the shared `tmp`.
+/// Command preparing the per-user helper directory under the shared `tmp`.
 ///
-/// Refuses a directory that is a link or owned by someone else, tightens it to
-/// 0700, then prints `<reusable> <dir>`: `1` only when `name` inside it is our
-/// own finished (executable) regular file.
+/// A directory that is a link or owned by someone else is never used: a fresh
+/// random one replaces it, so squatting the name cannot block syncing. Prints
+/// `<reusable> <dir>`, `1` only when `name` inside is our own executable
+/// regular file. One line under `sh -c`, whatever the login shell is.
 pub(super) fn prepare_helper_script(tmp: &str, name: &str) -> String {
-    format!(
+    let script = format!(
         concat!(
-            "set -e\n",
-            "d={tmp}/terminus-walk-$(id -u)\n",
-            "mkdir -m 700 \"$d\" 2>/dev/null || :\n",
-            "if [ -L \"$d\" ] || [ ! -d \"$d\" ] || [ ! -O \"$d\" ]; then\n",
-            "  echo \"unsafe helper directory: $d\" >&2\n",
-            "  exit 1\n",
-            "fi\n",
-            "chmod 700 \"$d\"\n",
-            "f=\"$d\"/{name}\n",
-            "have=0\n",
-            "if [ ! -L \"$f\" ] && [ -f \"$f\" ] && [ -O \"$f\" ] && [ -x \"$f\" ]; then have=1; fi\n",
-            "printf '%s %s\\n' \"$have\" \"$d\"\n",
+            "set -e; umask 077; ",
+            "d={tmp}/terminus-walk-$(id -u); ",
+            "mkdir \"$d\" 2>/dev/null || :; ",
+            "if [ -L \"$d\" ] || [ ! -d \"$d\" ] || [ ! -O \"$d\" ]; then ",
+            "d=$(mktemp -d {tmp}/terminus-walk-XXXXXX); fi; ",
+            "chmod 700 \"$d\"; ",
+            "f=\"$d\"/{name}; have=0; ",
+            "if [ ! -L \"$f\" ] && [ -f \"$f\" ] && [ -O \"$f\" ] && [ -x \"$f\" ]; ",
+            "then have=1; fi; ",
+            "echo \"$have $d\"",
         ),
         tmp = shell_quote(tmp.trim_end_matches('/')),
         name = shell_quote(name),
-    )
+    );
+    format!("sh -c {}", shell_quote(&script))
 }
 
-/// Upload `terminus-walk` once per remote (versioned path under remote tmp).
+/// `(reusable, directory)` from the script output, ignoring anything a shell
+/// startup file printed before it.
+pub(super) fn parse_helper_report(stdout: &str) -> Option<(bool, &str)> {
+    let (have, dir) = stdout.trim_end().lines().last()?.split_once(' ')?;
+    let have = match have {
+        "0" => false,
+        "1" => true,
+        _ => return None,
+    };
+    dir.starts_with('/').then_some((have, dir))
+}
+
+/// Upload `terminus-walk` once per remote, into a private directory under tmp.
 pub(super) async fn ensure_remote_walk(
     conn: &SftpConnection,
 ) -> Result<(String, RemoteEnv), String> {
@@ -165,27 +177,37 @@ pub(super) async fn ensure_remote_walk(
     let script = prepare_helper_script(&env.tmp, &name);
     let (code, stdout, stderr) = conn.exec(&script).await.map_err(|e| e.to_string())?;
     let report = String::from_utf8_lossy(&stdout);
-    let Some((have, dir)) = report.trim_end().split_once(' ').filter(|_| code == 0)
-    else {
+    let Some((have, dir)) = parse_helper_report(&report).filter(|_| code == 0) else {
         return Err(format!(
             "cannot prepare terminus-walk directory: {}",
             String::from_utf8_lossy(&stderr)
         ));
     };
     let remote_bin = format!("{dir}/{name}");
-    if have == "1" {
-        return Ok((remote_bin, env));
+    let ver_cmd = format!("{} --version", shell_quote(&remote_bin));
+    if have {
+        if let Ok((0, stdout, _)) = conn.exec(&ver_cmd).await {
+            if String::from_utf8_lossy(&stdout).contains(TOOL_VERSION) {
+                return Ok((remote_bin, env));
+            }
+        }
     }
 
-    conn.write(&remote_bin, &bytes)
+    // Upload under a unique name and move into place: two syncs reaching the
+    // same host at once must not overwrite each other's half-written file.
+    let upload = format!("{remote_bin}.{}", uuid::Uuid::new_v4().simple());
+    conn.write(&upload, &bytes)
         .await
         .map_err(|e| format!("upload terminus-walk: {e}"))?;
-    let ver_cmd = format!("{} --version", shell_quote(&remote_bin));
-    let chmod = format!("chmod 700 -- {}", shell_quote(&remote_bin));
-    let (code, _, stderr) = conn.exec(&chmod).await.map_err(|e| e.to_string())?;
+    let publish = format!(
+        "chmod 700 {upload} && mv -f {upload} {bin}",
+        upload = shell_quote(&upload),
+        bin = shell_quote(&remote_bin)
+    );
+    let (code, _, stderr) = conn.exec(&publish).await.map_err(|e| e.to_string())?;
     if code != 0 {
         return Err(format!(
-            "chmod terminus-walk failed: {}",
+            "install terminus-walk failed: {}",
             String::from_utf8_lossy(&stderr)
         ));
     }
