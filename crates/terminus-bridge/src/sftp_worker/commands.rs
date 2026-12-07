@@ -10,6 +10,7 @@ pub(super) async fn handle_command(
     events: &Sender<SftpEvent>,
     wake: &Option<Arc<dyn Fn() + Send + Sync>>,
     transfers: &tokio::sync::mpsc::UnboundedSender<TransferJob>,
+    ticket: Option<JobTicket>,
     cancel: &Arc<CancelToken>,
 ) -> bool {
     match cmd {
@@ -134,9 +135,12 @@ pub(super) async fn handle_command(
             to_cwd,
             name,
         } => {
+            // `SftpWorker::send` gives every transfer command a ticket.
+            let Some(ticket) = ticket else {
+                return false;
+            };
             queue_transfer(
                 transfers,
-                cancel,
                 TransferJob {
                     folder: false,
                     from_side,
@@ -146,7 +150,7 @@ pub(super) async fn handle_command(
                     name,
                     left: left_conn.clone(),
                     right: right_conn.clone(),
-                    epoch: 0,
+                    ticket,
                 },
             );
             false
@@ -181,9 +185,12 @@ pub(super) async fn handle_command(
             to_cwd,
             name,
         } => {
+            // `SftpWorker::send` gives every transfer command a ticket.
+            let Some(ticket) = ticket else {
+                return false;
+            };
             queue_transfer(
                 transfers,
-                cancel,
                 TransferJob {
                     folder: true,
                     from_side,
@@ -193,7 +200,7 @@ pub(super) async fn handle_command(
                     name,
                     left: left_conn.clone(),
                     right: right_conn.clone(),
-                    epoch: 0,
+                    ticket,
                 },
             );
             false

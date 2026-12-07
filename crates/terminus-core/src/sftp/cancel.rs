@@ -52,6 +52,11 @@ impl CancelToken {
         true
     }
 
+    /// Whether a job is queued or running.
+    pub fn has_jobs(&self) -> bool {
+        self.pending.load(Ordering::SeqCst) != 0
+    }
+
     /// Cancel every queued job and the running one. `false` when none exists.
     pub fn cancel(&self) -> bool {
         if self.pending.load(Ordering::SeqCst) == 0 {

@@ -118,7 +118,7 @@ pub(super) async fn emit_listed_remote(
 }
 
 pub(super) fn worker(
-    commands: Receiver<SftpCommand>,
+    commands: Receiver<(SftpCommand, Option<JobTicket>)>,
     events: Sender<SftpEvent>,
     conflicts: Receiver<ConflictReply>,
     wake: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -155,7 +155,7 @@ pub(super) fn worker(
 
         loop {
             match commands.recv_timeout(Duration::from_millis(500)) {
-                Ok(cmd) => {
+                Ok((cmd, ticket)) => {
                     let should_break = handle_command(
                         cmd,
                         &mut left_conn,
@@ -165,6 +165,7 @@ pub(super) fn worker(
                         &events,
                         &wake,
                         &transfers,
+                        ticket,
                         &cancel,
                     )
                     .await;

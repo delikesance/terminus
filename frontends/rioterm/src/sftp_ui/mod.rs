@@ -61,7 +61,10 @@ impl ActiveSftp {
     /// A transfer (or its conflict prompt) is in flight: closing now
     /// would cancel it.
     pub fn busy(&self) -> bool {
-        self.state.transfer.is_some() || self.state.conflict.is_some()
+        // The progress line alone is not enough: browsing clears it.
+        self.worker.transferring()
+            || self.state.transfer.is_some()
+            || self.state.conflict.is_some()
     }
 
     /// Left = local, right = `host`. Connects right and lists both sides.
@@ -207,6 +210,8 @@ use helpers::{
     row_from_list_entry, side_from_focus,
 };
 
+#[cfg(test)]
+mod busy_tests;
 #[cfg(test)]
 mod multi_tests;
 #[cfg(test)]

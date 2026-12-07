@@ -71,9 +71,10 @@ impl ActiveSftp {
                     self.state.error = None;
                     self.state.status = "Transfer cancelled".into();
                 }
+                // May come from anything (a listing, a delete): a question
+                // the running transfer is waiting on stays up.
                 SftpEvent::Failed(msg) => {
                     self.state.loading = false;
-                    self.state.conflict = None;
                     self.state.clear_transfer();
                     self.state.error = Some(msg);
                 }
