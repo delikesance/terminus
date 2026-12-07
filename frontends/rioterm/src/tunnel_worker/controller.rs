@@ -291,7 +291,8 @@ impl TunnelController {
         }
     }
 
-    /// App quit: stop every process.
+    /// Stop every process of this window.
+    #[cfg(test)]
     pub fn shutdown(&mut self) {
         self.registry.stop_all();
         self.statuses.clear();

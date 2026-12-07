@@ -30,6 +30,7 @@ mod ticker;
 
 pub use args::tunnel_ssh_args;
 pub use controller::{SpawnFn, TunnelController};
+pub use registry::stop_every_tunnel;
 
 #[cfg(test)]
 mod args_tests;

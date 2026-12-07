@@ -158,3 +158,20 @@ fn polling_an_exited_tunnel_never_waits_for_its_output() {
     assert!(message.contains("Authentication failed"), "{message}");
     assert!(!r.is_active("a"));
 }
+
+/// Each window has its own registry and quit ends in `process::exit`, which
+/// runs no `Drop`: it must reach all of them.
+#[cfg(unix)]
+#[test]
+fn quit_stops_the_tunnels_of_every_registry() {
+    let settle = Duration::from_secs(5);
+    let mut first = TunnelRegistry::new(settle);
+    let mut second = TunnelRegistry::new(settle);
+    first.start("a", sh("sleep 30")).unwrap();
+    second.start("b", sh("sleep 30")).unwrap();
+    let pids = [first.pid("a").unwrap(), second.pid("b").unwrap()];
+    stop_every_tunnel();
+    for pid in pids {
+        assert!(unsafe { libc::kill(pid as i32, 0) } != 0, "{pid} survives");
+    }
+}

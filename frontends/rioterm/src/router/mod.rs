@@ -448,12 +448,10 @@ impl Route<'_> {
 
     #[inline]
     pub fn quit(&mut self) {
-        // process::exit skips Drop: save the tabs and stop the tunnels'
-        // ssh processes first.
+        // process::exit skips Drop: save the tabs and stop the ssh processes
+        // of every window's tunnels first.
         self.window.screen.save_tabs_now();
-        if let Some(tunnels) = self.window.screen.tunnels.as_mut() {
-            tunnels.shutdown();
-        }
+        crate::tunnel_worker::stop_every_tunnel();
         self.window.screen.updater.run_exit_action();
         crate::ssh_secrets::shred_all();
         std::process::exit(0);
