@@ -50,6 +50,12 @@ printf '#!/bin/sh\n' | stub msibuild
 stub gh <<STUB
 #!/usr/bin/env bash
 published="$published"
+# Only "create" takes these two, as with the real gh.
+if [[ "\$2" != create && " \$* " =~ " --"(draft|prerelease)" " ]]; then
+    echo "unknown flag for gh release \$2" >&2
+    exit 1
+fi
+if [[ "\$2" == create ]]; then echo "\$*" >"$work/create-args"; fi
 case "\$2" in
     view)
         [[ -n "\$(ls "\$published")" ]] || exit 1
@@ -95,6 +101,14 @@ rm "$published/checksums.txt"
 release --linux-only --replace || fail "a release without checksums.txt is stuck"
 grep -q ' terminus-linux-x86_64.tar.gz$' "$published/checksums.txt" ||
     fail "the rerun published no checksums"
+
+# A draft or pre-release is created as such, and can be replaced like any other.
+rm "$published"/*
+release --linux-only --draft --prerelease || fail "a draft did not publish"
+grep -q -- '--draft --prerelease' "$work/create-args" || fail "not created as a draft"
+rm "$work/create-args"
+release --linux-only --replace --draft --prerelease || fail "a draft cannot be replaced"
+[[ ! -e "$work/create-args" ]] || fail "replacing a draft created a second release"
 
 # Everything the system has, except makensis.
 mkdir "$work/sys"
