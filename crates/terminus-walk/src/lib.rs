@@ -206,6 +206,10 @@ pub fn parse_digests(text: &str) -> Result<DigestMap, String> {
         if !is_safe_rel(rel) {
             return Err(format!("unsafe path: {rel}"));
         }
+        // The slices below need one byte per character.
+        if !hex.is_ascii() {
+            return Err("bad digest hex: not ASCII".into());
+        }
         let mut digest = [0u8; 32];
         for i in 0..32 {
             digest[i] = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16)
@@ -361,5 +365,15 @@ mod tests {
         let map = snapshot_meta(dir.path()).unwrap();
         let listed: Vec<&str> = map.keys().map(String::as_str).collect();
         assert_eq!(listed, ["config/.cache/x", "config/.env"]);
+    }
+
+    /// The helper's output comes from the server: 64 bytes need not be 64
+    /// characters.
+    #[test]
+    fn a_digest_that_is_not_hex_text_is_an_error() {
+        let digest = format!("a{}a", "é".repeat(31));
+        assert_eq!(digest.len(), 64);
+        let text = format!("v{TOOL_VERSION}\n{digest}\tfile\n");
+        assert!(parse_digests(&text).is_err());
     }
 }
