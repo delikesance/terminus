@@ -40,7 +40,7 @@ pub(super) async fn transfer_folder(
         let to_conn =
             conn_ref(left, right, to_side).ok_or_else(|| not_connected(to_side))?;
         let dest = join_remote(to_cwd, name);
-        if to_conn.exists(&dest).await.unwrap_or(false) {
+        if to_conn.exists(&dest).await.map_err(|e| e.to_string())? {
             return transfer_folder_differential_remote_to_remote(
                 from_conn, to_conn, from_path, to_cwd, name, events, wake, conflicts,
             )
@@ -70,7 +70,7 @@ pub(super) async fn transfer_folder(
         (exists, exists && conn.list(&dest).await.is_ok(), dest)
     } else {
         let dest = PathBuf::from(to_cwd).join(name);
-        let exists = dest.symlink_metadata().is_ok();
+        let exists = local_exists(&dest)?;
         (exists, dest.is_dir(), dest.display().to_string())
     };
     if exists && !is_dir {

@@ -32,6 +32,8 @@ mod worker;
 mod cancel_tests;
 #[cfg(test)]
 mod edit_tests;
+mod local_copy;
+use local_copy::{copy_file, local_exists};
 mod remote_staging;
 use remote_staging::upload_staged;
 #[cfg(test)]

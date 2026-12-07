@@ -13,7 +13,8 @@ pub(super) enum Operation {
     /// Same temp-then-replace write on the destination.
     RemoteFileCopy,
     ListRemote,
-    /// Writes straight onto the target: a replay could leave a mix.
+    /// Writes onto the target in a folder taking no temp file: a replay could
+    /// leave a mix.
     LocalCopy,
     RecursiveRemove,
     RemoteArchiveCopy,

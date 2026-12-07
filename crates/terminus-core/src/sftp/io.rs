@@ -1,6 +1,8 @@
 use tokio::time::timeout;
 
 use crate::error::{Error, Result};
+use russh_sftp::client::error::Error as SftpError;
+use russh_sftp::protocol::StatusCode;
 
 use super::transfer::{temp_sibling, TRANSFER_CHUNK};
 use super::*;
@@ -84,18 +86,28 @@ impl SftpSession {
         F: FnMut(u64),
     {
         let target = self.resolve(path)?;
-        let existing = timeout(self.timeout, self.inner.symlink_metadata(target.clone()))
-            .await
-            .ok()
-            .and_then(|r| r.ok());
+        // Not knowing what is there, a symlink would be replaced by a file.
+        let existing = self.stat_if_present(&target).await?;
         if existing.as_ref().is_some_and(|m| m.is_symlink()) {
             return self.stream_into(&target, source, on_chunk).await;
         }
         let temp = temp_sibling(&target, "part");
-        let file = match self.op("create", self.inner.create(temp.clone())).await {
-            Ok(file) => file,
-            // Writable file in a directory we cannot add to: in place.
-            Err(_) => return self.stream_into(&target, source, on_chunk).await,
+        let file = match timeout(self.timeout, self.inner.create(temp.clone())).await {
+            Ok(Ok(file)) => file,
+            // Writable file in a directory we cannot add to: in place. Any
+            // other failure (full disk, lost link) must leave the target be.
+            Ok(Err(SftpError::Status(status)))
+                if status.status_code == StatusCode::PermissionDenied =>
+            {
+                return self.stream_into(&target, source, on_chunk).await;
+            }
+            Ok(Err(err)) => return Err(Error::SshError(format!("sftp create: {err}"))),
+            Err(_) => {
+                return Err(Error::TimeoutError(format!(
+                    "sftp create timed out after {:?}",
+                    self.timeout
+                )))
+            }
         };
         let copied = self.stream_to_file(file, source, on_chunk).await;
         let copied = match copied {

@@ -6,15 +6,16 @@ use super::*;
 /// `action`, turned into a question when it would replace something local.
 pub(super) fn guard_local(action: DiffAction, local_root: &Path) -> DiffAction {
     let replaces = match &action {
-        DiffAction::DownloadFile { relative } => join_rel_path(local_root, relative)
-            .symlink_metadata()
-            .is_ok(),
+        // What cannot be checked counts as there: asking costs little.
+        DiffAction::DownloadFile { relative } => {
+            local_exists(&join_rel_path(local_root, relative)).unwrap_or(true)
+        }
         DiffAction::ZipSubtree { relative } => {
             let path = join_rel_path(local_root, relative);
             match path.symlink_metadata() {
                 // Only an empty real folder has nothing to lose.
                 Ok(meta) => !meta.is_dir() || !is_empty_dir(&path),
-                Err(_) => false,
+                Err(e) => e.kind() != std::io::ErrorKind::NotFound,
             }
         }
         _ => false,
@@ -115,5 +116,24 @@ mod tests {
         for action in [zip("missing"), zip("empty"), download("missing")] {
             assert_eq!(guard_local(action.clone(), &root), action);
         }
+    }
+
+    #[test]
+    fn what_cannot_be_checked_is_asked_about() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = root("locked");
+        let locked = root.join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        let mode =
+            |m| std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(m));
+        mode(0o000).unwrap();
+
+        let file = guard_local(download("locked/f"), &root);
+        let folder = guard_local(zip("locked/d"), &root);
+
+        mode(0o700).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(matches!(file, DiffAction::AskFile { .. }), "{file:?}");
+        assert!(matches!(folder, DiffAction::AskDir { .. }), "{folder:?}");
     }
 }

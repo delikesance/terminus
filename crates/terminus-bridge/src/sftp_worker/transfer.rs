@@ -26,7 +26,7 @@ pub(super) async fn transfer(
 
     // Never silently replace a file on the other side: ask first, like a
     // folder transfer does for each clashing file.
-    if destination_exists(left, right, to_side, to_cwd, name, to_remote).await {
+    if destination_exists(left, right, to_side, to_cwd, name, to_remote).await? {
         let target = if to_remote {
             join_remote(to_cwd, name)
         } else {
@@ -99,19 +99,17 @@ pub(super) async fn destination_exists(
     to_cwd: &str,
     name: &str,
     to_remote: bool,
-) -> bool {
+) -> Result<bool, String> {
     if to_remote {
         match conn_ref(left, right, to_side) {
             Some(conn) => conn
                 .exists(&join_remote(to_cwd, name))
                 .await
-                .unwrap_or(false),
-            None => false,
+                .map_err(|e| e.to_string()),
+            None => Ok(false),
         }
     } else {
-        tokio::fs::symlink_metadata(PathBuf::from(to_cwd).join(name))
-            .await
-            .is_ok()
+        local_exists(&PathBuf::from(to_cwd).join(name))
     }
 }
 
@@ -229,7 +227,7 @@ pub(super) async fn transfer_file(
             }
             let copied =
                 run_with_retry(Operation::LocalCopy, RetryPolicy::DEFAULT, || async {
-                    tokio::fs::copy(&from_path_local, &to_path_local)
+                    copy_file(&from_path_local, &to_path_local)
                         .await
                         .map_err(|e| e.to_string())
                 })
