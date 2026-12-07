@@ -19,6 +19,11 @@ pub fn default_known_hosts_path() -> PathBuf {
         .join("known_hosts")
 }
 
+/// The system-wide file; left out when `$SSH_KNOWN_HOSTS` isolates the caller.
+pub(super) fn global_file(overridden: bool) -> Option<PathBuf> {
+    (!overridden).then(|| PathBuf::from("/etc/ssh/ssh_known_hosts"))
+}
+
 /// `SHA256:…` fingerprint of a public key, the format shown in TOFU modals and
 /// by `ssh-keygen -lf`.
 pub fn fingerprint_of(key: &PublicKey) -> String {
@@ -132,7 +137,7 @@ pub struct KnownHosts {
 impl Default for KnownHosts {
     fn default() -> Self {
         let mut known = Self::at(default_known_hosts_path());
-        known.global = Some(PathBuf::from("/etc/ssh/ssh_known_hosts"));
+        known.global = global_file(std::env::var_os("SSH_KNOWN_HOSTS").is_some());
         known
     }
 }

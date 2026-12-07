@@ -155,3 +155,10 @@ fn an_unreadable_file_refuses_rather_than_forgets() {
     assert!(kh.refusal("example.com", 22, "KEY").is_some());
     std::fs::remove_dir(kh.path()).unwrap();
 }
+
+#[test]
+fn an_overridden_user_file_leaves_the_system_one_out() {
+    use super::known_hosts::global_file;
+    assert!(global_file(true).is_none());
+    assert!(global_file(false).is_some());
+}
