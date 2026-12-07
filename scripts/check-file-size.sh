@@ -35,7 +35,7 @@ if [[ -f "$ALLOWLIST" ]]; then
     if [[ ! -f "$ROOT/$file" ]] || (($(wc -l <"$ROOT/$file") <= HARD)); then
       echo "error: $file is under budget, remove it from the allowlist"
       status=1
-    elif [[ ! "$cap" =~ ^[0-9]+$ ]]; then
+    elif [[ ! "$cap" =~ ^[1-9][0-9]*$ ]]; then
       echo "error: $file needs a line cap in the allowlist"
       status=1
     elif (($(wc -l <"$ROOT/$file") > cap)); then
@@ -50,7 +50,7 @@ if [[ -f "$ALLOWLIST" ]]; then
       if ! base_cap=$(awk -v f="$file" '$1 == f { print $2; found = 1 } END { exit !found }' <<<"$base"); then
         echo "error: $file is a new allowlist entry; the allowlist may only shrink"
         status=1
-      elif [[ -n "$base_cap" && "$cap" =~ ^[0-9]+$ ]] && ((cap > base_cap)); then
+      elif [[ -n "$base_cap" && "$cap" =~ ^[1-9][0-9]*$ ]] && ((cap > base_cap)); then
         echo "error: the cap of $file went up from $base_cap to $cap"
         status=1
       fi

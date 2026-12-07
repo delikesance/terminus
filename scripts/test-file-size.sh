@@ -37,6 +37,17 @@ check || fail "a lower cap is fine"
 echo 'crates/a/big.rs' >"$list"
 ! check || fail "an entry without a cap"
 echo 'crates/a/big.rs 550' >"$list"
+# Bash would read a leading zero as octal, and "0999" as no number at all.
+lines 600
+echo 'crates/a/big.rs 0999' >"$list"
+! check || fail "a cap with a leading zero let the file grow"
+lines 550
+seq 600 >"$repo/crates/a/other.rs"
+git -C "$repo" add crates
+printf 'crates/a/big.rs 550\ncrates/a/other.rs 600\n' >"$list"
+! check || fail "a new entry"
+git -C "$repo" rm -qf crates/a/other.rs
+echo 'crates/a/big.rs 550' >"$list"
 base=nowhere
 ! check || fail "CI passed without the base to compare with"
 CI_VALUE='' check || fail "a local run without the base only warns"
