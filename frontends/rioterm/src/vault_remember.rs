@@ -11,14 +11,37 @@
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 static REMEMBERED: AtomicBool = AtomicBool::new(false);
 
+/// Why a store did not answer. A locked store may well hold the passphrase.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum StoreError {
+    Locked,
+    Unavailable,
+}
+
 /// One place a passphrase can be kept.
 trait Keystore {
-    fn get(&self) -> Option<String>;
-    fn set(&self, passphrase: &str) -> Result<(), String>;
+    fn get(&self) -> Result<Option<String>, StoreError>;
+    fn set(&self, passphrase: &str) -> Result<(), StoreError>;
     fn delete(&self);
+}
+
+struct Loaded {
+    passphrase: Option<String>,
+    /// True when a locked store may hold it, so it must not look forgotten.
+    may_be_stored: bool,
+}
+
+impl Loaded {
+    fn found(passphrase: String) -> Self {
+        Self {
+            passphrase: Some(passphrase),
+            may_be_stored: true,
+        }
+    }
 }
 
 /// `stores` in order of preference, persistent first.
@@ -29,8 +52,9 @@ struct Remember {
 
 impl Remember {
     fn remember(&self, passphrase: &str) -> Result<(), String> {
-        let mut outcome = Err("no credential store".to_string());
+        let mut outcome = Err(StoreError::Unavailable);
         let mut kept_in = None;
+        let mut locked = false;
         for (index, store) in self.stores.iter().enumerate() {
             outcome = store.set(passphrase);
             match &outcome {
@@ -38,34 +62,52 @@ impl Remember {
                     kept_in = Some(index);
                     break;
                 }
-                Err(err) => tracing::warn!("credential store refused: {err}"),
+                Err(err) => {
+                    locked |= *err == StoreError::Locked;
+                    tracing::warn!("credential store refused: {err:?}");
+                }
             }
         }
-        // Drop older copies, which could otherwise be read first.
-        for (index, store) in self.stores.iter().enumerate() {
-            if Some(index) != kept_in {
-                store.delete();
-            }
+        // Drop copies that rank below the new one. Those above refused the
+        // write: their entry is the lasting one, leave it.
+        if let Some(index) = kept_in {
+            self.stores.iter().skip(index + 1).for_each(|s| s.delete());
         }
-        let _ = fs::remove_file(&self.legacy);
-        outcome
+        // A locked store will take it later: keep an old file until then.
+        if !locked {
+            let _ = fs::remove_file(&self.legacy);
+        }
+        outcome.map_err(|e| format!("credential store: {e:?}"))
     }
 
-    fn load(&self) -> Option<String> {
-        if let Some(passphrase) = self.stores.first().and_then(|s| s.get()) {
+    fn load(&self) -> Loaded {
+        let first = self.stores.first().map(|s| s.get());
+        let locked = first == Some(Err(StoreError::Locked));
+        if let Some(Ok(Some(passphrase))) = first {
             let _ = fs::remove_file(&self.legacy);
-            return Some(passphrase);
+            return Loaded::found(passphrase);
         }
-        if let Ok(raw) = fs::read_to_string(&self.legacy) {
-            let passphrase = raw.trim_end_matches(['\r', '\n']).to_string();
-            if !passphrase.is_empty() {
+        let from_file = fs::read_to_string(&self.legacy)
+            .ok()
+            .map(|raw| raw.trim_end_matches(['\r', '\n']).to_string())
+            .filter(|p| !p.is_empty());
+        if let Some(passphrase) = from_file {
+            if !locked {
                 if let Err(err) = self.remember(&passphrase) {
                     tracing::warn!("passphrase will be asked again: {err}");
                 }
-                return Some(passphrase);
             }
+            return Loaded::found(passphrase);
         }
-        self.stores.iter().skip(1).find_map(|s| s.get())
+        let passphrase = self
+            .stores
+            .iter()
+            .skip(1)
+            .find_map(|s| s.get().ok().flatten());
+        Loaded {
+            may_be_stored: locked || passphrase.is_some(),
+            passphrase,
+        }
     }
 
     fn forget(&self) {
@@ -81,13 +123,25 @@ const SERVICE: &str = "terminus.vault";
 #[cfg(not(test))]
 const USER: &str = "passphrase";
 
+/// keyring reports a locked collection or a dismissed prompt this way.
+fn store_error(err: keyring::Error) -> StoreError {
+    match err {
+        keyring::Error::NoStorageAccess(_) => StoreError::Locked,
+        _ => StoreError::Unavailable,
+    }
+}
+
 impl Keystore for keyring::Entry {
-    fn get(&self) -> Option<String> {
-        self.get_password().ok().filter(|p| !p.is_empty())
+    fn get(&self) -> Result<Option<String>, StoreError> {
+        match self.get_password() {
+            Ok(passphrase) => Ok(Some(passphrase).filter(|p| !p.is_empty())),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(err) => Err(store_error(err)),
+        }
     }
 
-    fn set(&self, passphrase: &str) -> Result<(), String> {
-        self.set_password(passphrase).map_err(|e| e.to_string())
+    fn set(&self, passphrase: &str) -> Result<(), StoreError> {
+        self.set_password(passphrase).map_err(store_error)
     }
 
     fn delete(&self) {
@@ -142,136 +196,55 @@ fn system() -> Remember {
     }
 }
 
+/// How long an unlock prompt may hold up the host worker.
+const PATIENCE: Duration = Duration::from_secs(20);
+
+/// Run a store call that may wait on a prompt nobody sees.
+fn bounded<T: Send + 'static>(
+    patience: Duration,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let (done, result) = std::sync::mpsc::channel();
+    std::thread::spawn(move || done.send(work()));
+    result.recv_timeout(patience).ok()
+}
+
 /// Store the vault passphrase for automatic unlock on later launches.
 pub fn remember_passphrase(passphrase: &str) -> Result<(), String> {
-    let outcome = system().remember(passphrase);
-    REMEMBERED.store(outcome.is_ok(), Ordering::Relaxed);
-    outcome
+    let passphrase = passphrase.to_string();
+    let outcome = bounded(PATIENCE, move || system().remember(&passphrase));
+    // No answer yet: it may still be stored once the prompt is answered.
+    let stored = outcome.as_ref().is_none_or(Result::is_ok);
+    REMEMBERED.store(stored, Ordering::Relaxed);
+    outcome.unwrap_or_else(|| Err("the keyring did not answer".into()))
 }
 
 /// Load a previously remembered passphrase, if any.
 pub fn load_remembered_passphrase() -> Option<String> {
-    let passphrase = system().load();
-    REMEMBERED.store(passphrase.is_some(), Ordering::Relaxed);
-    passphrase
+    let loaded = bounded(PATIENCE, || system().load());
+    let may_be_stored = loaded.as_ref().is_none_or(|l| l.may_be_stored);
+    REMEMBERED.store(may_be_stored, Ordering::Relaxed);
+    loaded?.passphrase
 }
 
-/// Whether a passphrase is currently stored, as last seen by the calls here.
+/// Whether a passphrase may be stored, as last seen by the calls here.
 pub fn has_remembered_passphrase() -> bool {
     REMEMBERED.load(Ordering::Relaxed)
 }
 
-/// Forget a stored passphrase (checkbox unchecked, or bad unlock).
-pub fn forget_passphrase() {
+/// Show it as forgotten at once, while the worker deletes it.
+pub fn mark_forgotten() {
     REMEMBERED.store(false, Ordering::Relaxed);
-    system().forget();
 }
 
-/// [`forget_passphrase`] for the UI thread.
-pub fn forget_passphrase_in_background() {
-    REMEMBERED.store(false, Ordering::Relaxed);
-    std::thread::spawn(forget_passphrase);
+/// Forget a stored passphrase (checkbox unchecked, or bad unlock).
+pub fn forget_passphrase() {
+    mark_forgotten();
+    if bounded(PATIENCE, || system().forget()).is_none() {
+        tracing::warn!("the keyring did not answer: passphrase not yet forgotten");
+    }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::cell::RefCell;
-    use std::rc::Rc;
-
-    #[derive(Clone, Default)]
-    struct Fake {
-        value: Rc<RefCell<Option<String>>>,
-        broken: bool,
-    }
-
-    impl Keystore for Fake {
-        fn get(&self) -> Option<String> {
-            self.value.borrow().clone().filter(|_| !self.broken)
-        }
-        fn set(&self, passphrase: &str) -> Result<(), String> {
-            if self.broken {
-                return Err("unavailable".into());
-            }
-            *self.value.borrow_mut() = Some(passphrase.into());
-            Ok(())
-        }
-        fn delete(&self) {
-            self.value.borrow_mut().take();
-        }
-    }
-
-    fn broken() -> Fake {
-        Fake {
-            broken: true,
-            ..Fake::default()
-        }
-    }
-
-    fn legacy(name: &str) -> PathBuf {
-        let path = std::env::temp_dir()
-            .join(format!("terminus-remember-{name}-{}", std::process::id()));
-        let _ = fs::remove_file(&path);
-        path
-    }
-
-    fn remember_in(stores: &[&Fake], legacy: PathBuf) -> Remember {
-        let stores = stores
-            .iter()
-            .map(|s| Box::new((*s).clone()) as Box<dyn Keystore>)
-            .collect();
-        Remember { stores, legacy }
-    }
-
-    #[test]
-    fn remembering_writes_no_file() {
-        let keyring = Fake::default();
-        let remember = remember_in(&[&keyring], legacy("nofile"));
-        remember.remember("secret").unwrap();
-        assert!(!remember.legacy.exists());
-        assert_eq!(remember.load().as_deref(), Some("secret"));
-    }
-
-    #[test]
-    fn a_legacy_file_moves_into_the_keyring() {
-        let (keyring, session) = (Fake::default(), Fake::default());
-        // What an upgrade finds: the file, and a copy that dies at reboot.
-        session.set("secret").unwrap();
-        let remember = remember_in(&[&keyring, &session], legacy("migrate"));
-        fs::write(&remember.legacy, "secret\n").unwrap();
-        assert_eq!(remember.load().as_deref(), Some("secret"));
-        assert_eq!(keyring.get().as_deref(), Some("secret"));
-        assert!(!remember.legacy.exists());
-    }
-
-    #[test]
-    fn without_a_persistent_keyring_the_file_is_still_removed() {
-        let (keyring, session) = (broken(), Fake::default());
-        let remember = remember_in(&[&keyring, &session], legacy("session"));
-        fs::write(&remember.legacy, "secret").unwrap();
-        assert_eq!(remember.load().as_deref(), Some("secret"));
-        assert_eq!(session.get().as_deref(), Some("secret"));
-        assert!(!remember.legacy.exists());
-    }
-
-    #[test]
-    fn with_no_store_at_all_remembering_fails_and_writes_nothing() {
-        let keyring = broken();
-        let remember = remember_in(&[&keyring], legacy("nostore"));
-        assert!(remember.remember("secret").is_err());
-        assert!(!remember.legacy.exists());
-    }
-
-    #[test]
-    fn forgetting_clears_every_store_and_the_file() {
-        let (keyring, session) = (Fake::default(), Fake::default());
-        keyring.set("a").unwrap();
-        session.set("b").unwrap();
-        let remember = remember_in(&[&keyring, &session], legacy("forget"));
-        fs::write(&remember.legacy, "c").unwrap();
-        remember.forget();
-        assert_eq!((keyring.get(), session.get()), (None, None));
-        assert!(!remember.legacy.exists());
-        assert_eq!(remember.load(), None);
-    }
-}
+#[path = "vault_remember_tests.rs"]
+mod tests;

@@ -48,6 +48,12 @@ impl HostRepository {
         });
     }
 
+    /// Delete the remembered vault passphrase.
+    pub fn forget_passphrase(&mut self) {
+        crate::vault_remember::mark_forgotten();
+        self.send(Command::ForgetPassphrase);
+    }
+
     /// Unlock or create the vault (Settings passphrase).
     pub fn unlock_vault(&mut self, passphrase: &str) {
         self.unlock_vault_remember(passphrase, false);

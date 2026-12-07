@@ -32,6 +32,8 @@ pub(super) enum Command {
         before_group_id: Option<String>,
         before_host_id: Option<String>,
     },
+    /// Delete the remembered passphrase, in order with unlocks.
+    ForgetPassphrase,
     /// Unlock or create the vault with a passphrase (Settings).
     UnlockVault {
         passphrase: String,

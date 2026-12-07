@@ -34,7 +34,7 @@ impl Application<'_> {
                 route.request_overlay_redraw();
             }
             ChromeAction::ForgetVaultPassphrase => {
-                crate::vault_remember::forget_passphrase_in_background();
+                route.window.screen.host_store.forget_passphrase();
                 route
                     .window
                     .screen

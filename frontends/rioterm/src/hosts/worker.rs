@@ -290,6 +290,7 @@ pub(super) fn worker(
                     }
                 }
             }
+            Command::ForgetPassphrase => crate::vault_remember::forget_passphrase(),
             Command::UnlockVault {
                 passphrase,
                 remember,
