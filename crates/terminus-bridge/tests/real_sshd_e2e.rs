@@ -1,5 +1,6 @@
 //! Real-sshd E2E: drives terminus-core SSH/SFTP and the SFTP worker against a
-//! live OpenSSH server. Skipped unless `TERMINUS_E2E_SSHD` is set.
+//! live OpenSSH server. Ignored by default; run it with
+//! `TERMINUS_E2E_SSHD=host:port cargo test -p terminus-bridge --test real_sshd_e2e -- --ignored`.
 //!
 //! Env:
 //! * `TERMINUS_E2E_SSHD`        `host:port` of a password+pubkey sshd (user/pass below)
@@ -69,6 +70,7 @@ macro_rules! need {
 // ---------------------------------------------------------------- auth ----
 
 #[test]
+#[ignore = "needs a live sshd, see the file header"]
 fn password_auth_and_wrong_password_classification() {
     let o = need!(opts("TERMINUS_E2E_SSHD", "pw"));
     let rt = rt();
@@ -83,6 +85,7 @@ fn password_auth_and_wrong_password_classification() {
 }
 
 #[test]
+#[ignore = "needs a live sshd, see the file header"]
 fn managed_key_pem_auth() {
     let o = need!(opts("TERMINUS_E2E_SSHD", "key"));
     let key = need!(std::env::var("TERMINUS_E2E_KEY").ok());
@@ -99,6 +102,7 @@ fn managed_key_pem_auth() {
 }
 
 #[test]
+#[ignore = "needs a live sshd, see the file header"]
 fn generated_managed_key_authenticates_once_authorized() {
     // Settings → Managed SSH Keys → Generate, then paste the public key into
     // authorized_keys, then connect with the stored PEM.
@@ -127,6 +131,7 @@ fn generated_managed_key_authenticates_once_authorized() {
 }
 
 #[test]
+#[ignore = "needs a live sshd, see the file header"]
 fn keyboard_interactive_only_server_accepts_password() {
     // Many servers (PAM, macOS, 2FA front-ends) disable the `password` method and
     // only offer `keyboard-interactive`. OpenSSH CLI handles both.
@@ -138,6 +143,7 @@ fn keyboard_interactive_only_server_accepts_password() {
 // ---------------------------------------------------------- host keys ----
 
 #[test]
+#[ignore = "needs a live sshd, see the file header"]
 fn tofu_records_then_knows_then_detects_change() {
     let o = need!(opts("TERMINUS_E2E_SSHD", "tofu"));
     let rt = rt();
@@ -177,6 +183,7 @@ fn tofu_records_then_knows_then_detects_change() {
 }
 
 #[test]
+#[ignore = "needs a live sshd, see the file header"]
 fn tofu_with_openssh_recorded_other_algorithm_is_not_a_mitm() {
     // A user who already connected with the OpenSSH CLI (which the shell tab
     // uses!) typically has only an ecdsa or rsa line for the host. The server
@@ -198,6 +205,7 @@ fn tofu_with_openssh_recorded_other_algorithm_is_not_a_mitm() {
 }
 
 #[test]
+#[ignore = "needs a live sshd, see the file header"]
 fn strict_accepts_hashed_known_hosts_entry() {
     // OpenSSH on Debian/Ubuntu writes hashed entries (HashKnownHosts yes).
     let mut o = need!(opts("TERMINUS_E2E_SSHD", "hashed"));
@@ -215,6 +223,7 @@ fn strict_accepts_hashed_known_hosts_entry() {
 // -------------------------------------------------------------- shell ----
 
 #[test]
+#[ignore = "needs a live sshd, see the file header"]
 fn russh_shell_roundtrip_and_resize() {
     let o = need!(opts("TERMINUS_E2E_SSHD", "shell"));
     let rt = rt();
@@ -243,6 +252,7 @@ fn russh_shell_roundtrip_and_resize() {
 }
 
 #[test]
+#[ignore = "needs a live sshd, see the file header"]
 fn detect_remote_os_reports_distro() {
     let o = need!(opts("TERMINUS_E2E_SSHD", "os"));
     let os = rt()
@@ -256,6 +266,7 @@ fn detect_remote_os_reports_distro() {
 // ----------------------------------------------------- sftp session ----
 
 #[test]
+#[ignore = "needs a live sshd, see the file header"]
 fn sftp_lists_symlinked_directory_as_directory() {
     let o = need!(opts("TERMINUS_E2E_SSHD", "symlink"));
     let rt = rt();
@@ -272,6 +283,7 @@ fn sftp_lists_symlinked_directory_as_directory() {
 }
 
 #[test]
+#[ignore = "needs a live sshd, see the file header"]
 fn sftp_handles_names_with_edge_whitespace_and_backslash() {
     let o = need!(opts("TERMINUS_E2E_SSHD", "names"));
     let rt = rt();
@@ -360,6 +372,7 @@ fn is_failed(e: &SftpEvent) -> bool {
 }
 
 #[test]
+#[ignore = "needs a live sshd, see the file header"]
 fn worker_upload_download_roundtrip_large_file() {
     let o = need!(opts("TERMINUS_E2E_SSHD", "w-big"));
     let home = remote_home(&o);
@@ -421,6 +434,7 @@ fn worker_upload_download_roundtrip_large_file() {
 }
 
 #[test]
+#[ignore = "needs a live sshd, see the file header"]
 fn worker_upload_over_slow_link_does_not_hit_30s_whole_file_timeout() {
     // 40 MB at ~1 MB/s ≈ 40 s: any per-transfer (not per-chunk) 30 s budget fails.
     let o = need!(opts("TERMINUS_E2E_SLOW_SSHD", "w-slow"));
@@ -459,6 +473,7 @@ fn worker_upload_over_slow_link_does_not_hit_30s_whole_file_timeout() {
 }
 
 #[test]
+#[ignore = "needs a live sshd, see the file header"]
 fn worker_single_file_transfer_prompts_before_overwrite() {
     let o = need!(opts("TERMINUS_E2E_SSHD", "w-ovr"));
     let home = remote_home(&o);
@@ -538,6 +553,7 @@ fn worker_single_file_transfer_prompts_before_overwrite() {
 }
 
 #[test]
+#[ignore = "needs a live sshd, see the file header"]
 fn worker_remote_pane_starts_in_home() {
     let o = need!(opts("TERMINUS_E2E_SSHD", "w-home"));
     let home = remote_home(&o);
@@ -563,6 +579,7 @@ fn worker_remote_pane_starts_in_home() {
 }
 
 #[test]
+#[ignore = "needs a live sshd, see the file header"]
 fn interrupted_upload_never_truncates_the_existing_file() {
     let o = need!(opts("TERMINUS_E2E_SSHD", "w-atomic"));
     let slow = need!(opts("TERMINUS_E2E_SLOW_SSHD", "w-atomic-slow"));
@@ -595,6 +612,7 @@ fn interrupted_upload_never_truncates_the_existing_file() {
 }
 
 #[test]
+#[ignore = "needs a live sshd, see the file header"]
 fn worker_folder_roundtrip_with_spaces_unicode_and_dir_symlink() {
     let o = need!(opts("TERMINUS_E2E_SSHD", "w-fold"));
     let home = remote_home(&o);
@@ -636,6 +654,7 @@ fn worker_folder_roundtrip_with_spaces_unicode_and_dir_symlink() {
 }
 
 #[test]
+#[ignore = "needs a live sshd, see the file header"]
 fn worker_remote_folder_download_with_quotes_in_name() {
     let o = need!(opts("TERMINUS_E2E_SSHD", "w-q"));
     let home = remote_home(&o);
@@ -673,6 +692,7 @@ fn worker_remote_folder_download_with_quotes_in_name() {
 }
 
 #[test]
+#[ignore = "needs a live sshd, see the file header"]
 fn worker_edit_remote_roundtrip_uploads_saved_changes() {
     let o = need!(opts("TERMINUS_E2E_SSHD", "w-edit"));
     let home = remote_home(&o);
@@ -707,6 +727,7 @@ fn worker_edit_remote_roundtrip_uploads_saved_changes() {
 }
 
 #[test]
+#[ignore = "needs a live sshd, see the file header"]
 fn worker_remove_remote_recursive() {
     let o = need!(opts("TERMINUS_E2E_SSHD", "w-rm"));
     let home = remote_home(&o);
@@ -738,6 +759,7 @@ fn worker_remove_remote_recursive() {
 }
 
 #[test]
+#[ignore = "needs a live sshd, see the file header"]
 fn overwrite_keeps_permissions_and_symlinks() {
     let o = need!(opts("TERMINUS_E2E_SSHD", "w-perm"));
     let home = remote_home(&o);

@@ -326,6 +326,7 @@ fn legacy_plaintext_identity_still_opens() {
 
 /// Settings → Import PEM now carries the key passphrase.
 #[test]
+#[ignore = "needs TERMINUS_E2E_ENC_KEY"]
 fn import_encrypted_pem_with_passphrase() {
     let Ok(path) = std::env::var("TERMINUS_E2E_ENC_KEY") else {
         eprintln!("skipped");
