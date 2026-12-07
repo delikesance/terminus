@@ -32,8 +32,12 @@ mod worker;
 mod cancel_tests;
 #[cfg(test)]
 mod edit_tests;
+mod remote_staging;
+use remote_staging::upload_staged;
 #[cfg(test)]
 mod retry_tests;
+mod scratch;
+use scratch::Scratch;
 #[cfg(test)]
 mod tests;
 #[cfg(all(test, unix))]

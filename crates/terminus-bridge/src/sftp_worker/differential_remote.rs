@@ -89,14 +89,8 @@ pub(super) async fn transfer_folder_differential_remote_to_remote(
     let mut policy = ConflictPolicy::default();
     let mut next_id: u64 = 1;
     let total = plan.len() as u64;
-    let staging_dir = std::env::temp_dir().join(format!(
-        "terminus-sftp-r2r-diff-{}-{}",
-        std::process::id(),
-        uuid::Uuid::new_v4()
-    ));
-    tokio::fs::create_dir_all(&staging_dir)
-        .await
-        .map_err(|e| e.to_string())?;
+    let scratch = Scratch::new()?;
+    let staging_dir = scratch.path();
 
     for (i, action) in plan.into_iter().enumerate() {
         ensure_running(&[Some(from), Some(to)])?;
@@ -274,7 +268,6 @@ pub(super) async fn transfer_folder_differential_remote_to_remote(
         }
     }
 
-    let _ = tokio::fs::remove_dir_all(&staging_dir).await;
     emit(
         events,
         wake,

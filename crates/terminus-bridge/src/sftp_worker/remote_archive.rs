@@ -138,6 +138,7 @@ pub(super) fn archive_create_script(
                 "TERMINUS_ARCHIVE_NAME={name}\n",
                 "TERMINUS_ARCHIVE_OUT={out}\n",
                 "set -e\n",
+                "umask 077\n",
                 "cd {parent}\n",
                 "ROOT={base}\n",
                 "CLEANUP=\n",
@@ -164,6 +165,7 @@ pub(super) fn archive_create_script(
                 "TERMINUS_ARCHIVE_NAME={name}\n",
                 "TERMINUS_ARCHIVE_OUT={out}\n",
                 "set -e\n",
+                "umask 077\n",
                 "cd {parent}\n",
                 "ROOT={base}\n",
                 "CLEANUP=\n",
@@ -325,17 +327,11 @@ pub(super) async fn remote_extract_uploaded(
     wake: &Option<Arc<dyn Fn() + Send + Sync>>,
 ) -> Result<(), String> {
     let session = acquire_extract_session(conn, kind).await?;
-    let remote_name = format!(
-        "terminus-sftp-in-{}-{}.{}",
-        std::process::id(),
-        uuid::Uuid::new_v4(),
-        archive_ext(kind)
-    );
-    let remote = join_tmp(&session.env.tmp, &remote_name);
-    transfer_upload(conn, local_archive, &remote, events, wake).await?;
-    let script = archive_extract_script(to_cwd, &remote, &session);
+    let staged =
+        upload_staged(conn, local_archive, &session.env, kind, events, wake).await?;
+    let script = archive_extract_script(to_cwd, &staged.file, &session);
     let extracted = conn.exec(&script).await;
-    let _ = conn.remove(&remote).await;
+    staged.discard(conn).await;
     let (code, _stdout, stderr) = extracted.map_err(|e| e.to_string())?;
     if code != 0 {
         let err = String::from_utf8_lossy(&stderr);
@@ -345,4 +341,39 @@ pub(super) async fn remote_extract_uploaded(
         ));
     }
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// The archive of a private folder sits in the server's shared temp dir.
+    #[test]
+    fn the_remote_archive_is_readable_by_its_owner_only() {
+        let scratch = Scratch::new().unwrap();
+        let parent = scratch.path();
+        std::fs::create_dir(parent.join("proj")).unwrap();
+        std::fs::write(parent.join("proj/key"), "secret").unwrap();
+        let out = parent.join("out.tar.gz");
+        let session = RemotePackSession {
+            env: parse_probe_stdout(""),
+            engine: PackEngine::NativeTar,
+            kind: ArchiveKind::TarGz,
+        };
+        let script = archive_create_script(
+            &parent.to_string_lossy(),
+            "proj",
+            "proj",
+            &out.to_string_lossy(),
+            &session,
+        );
+        let status = std::process::Command::new("sh")
+            .args(["-c", &format!("umask 022\n{script}")])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let mode = std::fs::metadata(out).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0, "mode {mode:o}");
+    }
 }

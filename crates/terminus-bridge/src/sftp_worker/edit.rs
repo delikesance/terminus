@@ -87,13 +87,9 @@ pub(super) async fn start_edit_remote(
         return Err("folders aren't supported yet".into());
     }
 
-    let dir = std::env::temp_dir()
-        .join("terminus-sftp-edit")
-        .join(uuid::Uuid::new_v4().to_string());
-    tokio::fs::create_dir_all(&dir)
-        .await
-        .map_err(|e| e.to_string())?;
-    let local_path = dir.join(name);
+    // Removed if the download fails; once edited it lives with the session.
+    let scratch = Scratch::new()?;
+    let local_path = scratch.path().join(name);
 
     transfer_download(conn, remote_path, &local_path, events, wake).await?;
 
@@ -110,6 +106,7 @@ pub(super) async fn start_edit_remote(
     let id = *next_id;
     *next_id = next_id.saturating_add(1);
 
+    scratch.keep();
     sessions.push(EditSession {
         id,
         side,

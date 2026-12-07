@@ -94,12 +94,8 @@ pub(super) async fn transfer_folder(
         }
     }
 
-    let staging = std::env::temp_dir().join(format!(
-        "terminus-sftp-folder-{}-{}-{}",
-        std::process::id(),
-        uuid::Uuid::new_v4(),
-        sanitize_temp_name(name)
-    ));
+    let scratch = Scratch::new()?;
+    let staging = scratch.path().join(sanitize_temp_name(name));
 
     emit(
         events,
@@ -252,12 +248,8 @@ pub(super) async fn transfer_folder_remote_to_remote_via_archive(
     let from_session = acquire_pack_session(from).await?;
     let to_session = acquire_extract_session(to, from_session.kind).await?;
 
-    let local = std::env::temp_dir().join(format!(
-        "terminus-sftp-ab-{}-{}-{}",
-        std::process::id(),
-        uuid::Uuid::new_v4(),
-        sanitize_temp_name(name)
-    ));
+    let scratch = Scratch::new()?;
+    let local = scratch.path().join(sanitize_temp_name(name));
     let local = staging_with_ext(&local, from_session.kind);
 
     emit(
@@ -294,17 +286,12 @@ pub(super) async fn transfer_folder_remote_to_remote_via_archive(
             total: 0,
         },
     );
-    let remote_name = format!(
-        "terminus-sftp-in-{}-{}.{}",
-        std::process::id(),
-        uuid::Uuid::new_v4(),
-        archive_ext(from_session.kind)
-    );
-    let remote_in = join_tmp(&to_session.env.tmp, &remote_name);
-    transfer_upload(to, &local, &remote_in, events, wake).await?;
-    let script = archive_extract_script(to_cwd, &remote_in, &to_session);
+    let staged =
+        upload_staged(to, &local, &to_session.env, from_session.kind, events, wake)
+            .await?;
+    let script = archive_extract_script(to_cwd, &staged.file, &to_session);
     let extracted = to.exec(&script).await;
-    let _ = to.remove(&remote_in).await;
+    staged.discard(to).await;
     let (code, _stdout, stderr) = extracted.map_err(|e| e.to_string())?;
     if code != 0 {
         return Err(format!(
