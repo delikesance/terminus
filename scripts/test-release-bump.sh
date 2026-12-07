@@ -27,8 +27,8 @@ git -C "$repo" tag v1.2.3
 # The build step is absent from the copy, so a started build fails at its banner.
 built() { grep -q '^=== Linux' "$work/log"; }
 release() {
-    PATH="$work/bin:$PATH" GITHUB_REMOTE_URL="$work/none" \
-        bash "$repo/scripts/release.sh" --linux-only >"$work/log" 2>&1 || true
+    PATH="$work/bin:$PATH" GITHUB_REMOTE_URL="$repo" \
+        bash "$repo/scripts/release.sh" --linux-only "$@" >"$work/log" 2>&1 || true
 }
 fail() {
     echo "FAIL: $1" >&2
@@ -47,5 +47,11 @@ grep -qi 'commit' "$work/log" || fail "does not ask for a commit"
 git -C "$repo" commit -qam "prepare 1.2.4"
 release
 built || fail "a committed bump does not build"
+
+# 1.2.4 is now tagged on a commit that HEAD has moved past.
+git -C "$repo" tag v1.2.4
+git -C "$repo" commit -q --allow-empty -m later
+release --no-bump
+! built || fail "built HEAD to publish under a tag of another commit"
 
 echo "release bump: ok"
