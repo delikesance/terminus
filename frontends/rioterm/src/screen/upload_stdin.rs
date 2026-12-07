@@ -7,10 +7,12 @@ use std::process::Child;
 /// it (the host's `cat` would see a plain end of file), so a read error stops
 /// `ssh` and is reported.
 pub(super) fn send_file(input: impl Read, child: &mut Child) -> Result<(), String> {
-    let Some(stdin) = child.stdin.take() else {
+    let Some(mut stdin) = child.stdin.take() else {
         return Ok(());
     };
-    feed(input, stdin).map_err(|err| {
+    feed(input, &mut stdin).map_err(|err| {
+        // Killed while `stdin` is still open: closing it first would pass a
+        // normal end of file on to the host.
         let _ = child.kill();
         let _ = child.wait();
         format!("could not read the file: {err}")
@@ -26,6 +28,34 @@ fn feed(input: impl Read, mut stdin: impl Write) -> io::Result<()> {
     };
     let _ = io::copy(&mut input, &mut stdin);
     input.failed.map_or(Ok(()), Err)
+}
+
+/// `inner`, which must give `len` bytes: a file cut short while it is sent ends
+/// like a complete one.
+pub(super) fn whole<R: Read>(inner: R, len: u64) -> impl Read {
+    Whole {
+        inner,
+        missing: len,
+    }
+}
+
+struct Whole<R> {
+    inner: R,
+    missing: u64,
+}
+
+impl<R: Read> Read for Whole<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        if n == 0 && !buf.is_empty() && self.missing > 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "the file got shorter while it was sent",
+            ));
+        }
+        self.missing = self.missing.saturating_sub(n as u64);
+        Ok(n)
+    }
 }
 
 /// Remembers a read error: `io::copy` does not say which side failed.
@@ -73,6 +103,18 @@ mod tests {
         };
         let err = upload_file(&ssh, "f", Unreadable).unwrap_err();
         assert!(err.contains("disk gone"), "{err}");
+    }
+
+    #[test]
+    fn a_file_that_shrank_is_an_error() {
+        let mut sent = Vec::new();
+        assert!(whole(&b"half"[..], 8).read_to_end(&mut sent).is_err());
+        sent.clear();
+        whole(&b"whole"[..], 5).read_to_end(&mut sent).unwrap();
+        whole(&b"grown since"[..], 5)
+            .read_to_end(&mut sent)
+            .unwrap();
+        assert_eq!(sent, b"wholegrown since");
     }
 
     #[test]
