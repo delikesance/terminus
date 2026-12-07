@@ -74,7 +74,7 @@ objc = { workspace = true }
 keyring = { version = "3", default-features = false, features = ["apple-native"] }
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
-keyring = { version = "3", default-features = false, features = ["linux-native"] }
+keyring = { version = "3", default-features = false, features = ["linux-native", "async-secret-service", "async-io", "crypto-rust"] }
 zbus = { workspace = true, features = ["blocking"] }
 
 [build-dependencies]

@@ -1,119 +1,277 @@
 //! Persist the vault passphrase ("remember me").
 //!
-//! Prefer the OS credential store (Windows Credential Manager, macOS
-//! Keychain, Linux keyutils). On Unix we also keep a 0600 fallback file
-//! under the Terminus data dir so "forever" survives reboot when keyutils
-//! does not.
+//! Only OS credential stores hold it: Windows Credential Manager, macOS
+//! Keychain, or the Secret Service on Linux, with the kernel keyring (lost at
+//! reboot) when there is none. It is never written to a file; the plaintext
+//! `vault.remember` of earlier versions is moved into a store and deleted.
+//!
+//! Store calls can block (D-Bus, an unlock prompt), so they belong on the host
+//! worker; the UI asks [`has_remembered_passphrase`], which only reads a flag.
 
 use std::fs;
-use std::io::Write;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-const SERVICE: &str = "terminus.vault";
-const USER: &str = "passphrase";
+static REMEMBERED: AtomicBool = AtomicBool::new(false);
 
-fn entry() -> Result<keyring::Entry, String> {
-    keyring::Entry::new(SERVICE, USER).map_err(|e| e.to_string())
+/// One place a passphrase can be kept.
+trait Keystore {
+    fn get(&self) -> Option<String>;
+    fn set(&self, passphrase: &str) -> Result<(), String>;
+    fn delete(&self);
 }
 
-fn fallback_path() -> PathBuf {
-    crate::hosts::data_dir().join("vault.remember")
+/// `stores` in order of preference, persistent first.
+struct Remember {
+    stores: Vec<Box<dyn Keystore>>,
+    legacy: PathBuf,
+}
+
+impl Remember {
+    fn remember(&self, passphrase: &str) -> Result<(), String> {
+        let mut outcome = Err("no credential store".to_string());
+        let mut kept_in = None;
+        for (index, store) in self.stores.iter().enumerate() {
+            outcome = store.set(passphrase);
+            match &outcome {
+                Ok(()) => {
+                    kept_in = Some(index);
+                    break;
+                }
+                Err(err) => tracing::warn!("credential store refused: {err}"),
+            }
+        }
+        // Drop older copies, which could otherwise be read first.
+        for (index, store) in self.stores.iter().enumerate() {
+            if Some(index) != kept_in {
+                store.delete();
+            }
+        }
+        let _ = fs::remove_file(&self.legacy);
+        outcome
+    }
+
+    fn load(&self) -> Option<String> {
+        if let Some(passphrase) = self.stores.first().and_then(|s| s.get()) {
+            let _ = fs::remove_file(&self.legacy);
+            return Some(passphrase);
+        }
+        if let Ok(raw) = fs::read_to_string(&self.legacy) {
+            let passphrase = raw.trim_end_matches(['\r', '\n']).to_string();
+            if !passphrase.is_empty() {
+                if let Err(err) = self.remember(&passphrase) {
+                    tracing::warn!("passphrase will be asked again: {err}");
+                }
+                return Some(passphrase);
+            }
+        }
+        self.stores.iter().skip(1).find_map(|s| s.get())
+    }
+
+    fn forget(&self) {
+        for store in &self.stores {
+            store.delete();
+        }
+        let _ = fs::remove_file(&self.legacy);
+    }
+}
+
+#[cfg(not(test))]
+const SERVICE: &str = "terminus.vault";
+#[cfg(not(test))]
+const USER: &str = "passphrase";
+
+impl Keystore for keyring::Entry {
+    fn get(&self) -> Option<String> {
+        self.get_password().ok().filter(|p| !p.is_empty())
+    }
+
+    fn set(&self, passphrase: &str) -> Result<(), String> {
+        self.set_password(passphrase).map_err(|e| e.to_string())
+    }
+
+    fn delete(&self) {
+        let _ = self.delete_credential();
+    }
+}
+
+#[cfg(all(target_os = "linux", not(test)))]
+fn system_stores() -> Vec<Box<dyn Keystore>> {
+    use keyring::credential::Credential;
+    use keyring::keyutils::KeyutilsCredential;
+    use keyring::secret_service::SsCredential;
+
+    let mut stores: Vec<Box<dyn Keystore>> = Vec::new();
+    let mut add = |credential: keyring::Result<Box<Credential>>| match credential {
+        Ok(c) => stores.push(Box::new(keyring::Entry::new_with_credential(c))),
+        Err(err) => tracing::warn!("credential store unavailable: {err}"),
+    };
+    add(SsCredential::new_with_target(None, SERVICE, USER)
+        .map(|c| Box::new(c) as Box<Credential>));
+    add(KeyutilsCredential::new_with_target(None, SERVICE, USER)
+        .map(|c| Box::new(c) as Box<Credential>));
+    stores
+}
+
+#[cfg(all(not(target_os = "linux"), not(test)))]
+fn system_stores() -> Vec<Box<dyn Keystore>> {
+    match keyring::Entry::new(SERVICE, USER) {
+        Ok(entry) => vec![Box::new(entry)],
+        Err(err) => {
+            tracing::warn!("credential store unavailable: {err}");
+            Vec::new()
+        }
+    }
+}
+
+#[cfg(not(test))]
+fn system() -> Remember {
+    Remember {
+        stores: system_stores(),
+        legacy: crate::hosts::data_dir().join("vault.remember"),
+    }
+}
+
+/// Tests spawn the real host worker: it must not reach the developer's keyring
+/// or data directory.
+#[cfg(test)]
+fn system() -> Remember {
+    Remember {
+        stores: Vec::new(),
+        legacy: std::env::temp_dir().join("terminus-no-remember/vault.remember"),
+    }
 }
 
 /// Store the vault passphrase for automatic unlock on later launches.
 pub fn remember_passphrase(passphrase: &str) -> Result<(), String> {
-    if let Err(err) =
-        entry().and_then(|e| e.set_password(passphrase).map_err(|e| e.to_string()))
-    {
-        tracing::warn!("keyring remember failed ({err}); using local fallback");
-        write_fallback(passphrase)?;
-    }
-    // Mirror to fallback on Unix so reboot does not lose the secret when
-    // only keyutils (in-memory) is available.
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        let _ = write_fallback(passphrase);
-    }
-    Ok(())
+    let outcome = system().remember(passphrase);
+    REMEMBERED.store(outcome.is_ok(), Ordering::Relaxed);
+    outcome
 }
 
 /// Load a previously remembered passphrase, if any.
 pub fn load_remembered_passphrase() -> Option<String> {
-    if let Ok(pw) = entry().ok()?.get_password() {
-        if !pw.is_empty() {
-            return Some(pw);
-        }
-    }
-    read_fallback()
+    let passphrase = system().load();
+    REMEMBERED.store(passphrase.is_some(), Ordering::Relaxed);
+    passphrase
 }
 
-/// Whether a passphrase is currently stored.
+/// Whether a passphrase is currently stored, as last seen by the calls here.
 pub fn has_remembered_passphrase() -> bool {
-    load_remembered_passphrase().is_some()
+    REMEMBERED.load(Ordering::Relaxed)
 }
 
 /// Forget a stored passphrase (checkbox unchecked, or bad unlock).
 pub fn forget_passphrase() {
-    if let Ok(e) = entry() {
-        let _ = e.delete_credential();
-    }
-    let path = fallback_path();
-    let _ = fs::remove_file(path);
+    REMEMBERED.store(false, Ordering::Relaxed);
+    system().forget();
 }
 
-fn write_fallback(passphrase: &str) -> Result<(), String> {
-    let path = fallback_path();
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    write_private(&path, passphrase)
+/// [`forget_passphrase`] for the UI thread.
+pub fn forget_passphrase_in_background() {
+    REMEMBERED.store(false, Ordering::Relaxed);
+    std::thread::spawn(forget_passphrase);
 }
 
-fn write_private(path: &std::path::Path, contents: &str) -> Result<(), String> {
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut f = options.open(path).map_err(|e| e.to_string())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        f.set_permissions(fs::Permissions::from_mode(0o600))
-            .map_err(|e| e.to_string())?;
-    }
-    f.write_all(contents.as_bytes()).map_err(|e| e.to_string())
-}
-
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
-    use super::write_private;
-    use std::os::unix::fs::PermissionsExt;
+    use super::*;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    #[derive(Clone, Default)]
+    struct Fake {
+        value: Rc<RefCell<Option<String>>>,
+        broken: bool,
+    }
+
+    impl Keystore for Fake {
+        fn get(&self) -> Option<String> {
+            self.value.borrow().clone().filter(|_| !self.broken)
+        }
+        fn set(&self, passphrase: &str) -> Result<(), String> {
+            if self.broken {
+                return Err("unavailable".into());
+            }
+            *self.value.borrow_mut() = Some(passphrase.into());
+            Ok(())
+        }
+        fn delete(&self) {
+            self.value.borrow_mut().take();
+        }
+    }
+
+    fn broken() -> Fake {
+        Fake {
+            broken: true,
+            ..Fake::default()
+        }
+    }
+
+    fn legacy(name: &str) -> PathBuf {
+        let path = std::env::temp_dir()
+            .join(format!("terminus-remember-{name}-{}", std::process::id()));
+        let _ = fs::remove_file(&path);
+        path
+    }
+
+    fn remember_in(stores: &[&Fake], legacy: PathBuf) -> Remember {
+        let stores = stores
+            .iter()
+            .map(|s| Box::new((*s).clone()) as Box<dyn Keystore>)
+            .collect();
+        Remember { stores, legacy }
+    }
 
     #[test]
-    fn private_file_is_0600_even_when_it_already_existed() {
-        let path = std::env::temp_dir()
-            .join(format!("terminus-remember-{}", std::process::id()));
-        std::fs::write(&path, "old").unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
-        write_private(&path, "secret").unwrap();
-        assert_eq!(
-            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
-            0o600
-        );
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "secret");
-        let _ = std::fs::remove_file(&path);
+    fn remembering_writes_no_file() {
+        let keyring = Fake::default();
+        let remember = remember_in(&[&keyring], legacy("nofile"));
+        remember.remember("secret").unwrap();
+        assert!(!remember.legacy.exists());
+        assert_eq!(remember.load().as_deref(), Some("secret"));
     }
-}
 
-fn read_fallback() -> Option<String> {
-    let raw = fs::read_to_string(fallback_path()).ok()?;
-    let trimmed = raw.trim_end_matches(['\r', '\n']);
-    if trimmed.is_empty() {
-        None
-    } else {
-        Some(trimmed.to_string())
+    #[test]
+    fn a_legacy_file_moves_into_the_keyring() {
+        let (keyring, session) = (Fake::default(), Fake::default());
+        // What an upgrade finds: the file, and a copy that dies at reboot.
+        session.set("secret").unwrap();
+        let remember = remember_in(&[&keyring, &session], legacy("migrate"));
+        fs::write(&remember.legacy, "secret\n").unwrap();
+        assert_eq!(remember.load().as_deref(), Some("secret"));
+        assert_eq!(keyring.get().as_deref(), Some("secret"));
+        assert!(!remember.legacy.exists());
+    }
+
+    #[test]
+    fn without_a_persistent_keyring_the_file_is_still_removed() {
+        let (keyring, session) = (broken(), Fake::default());
+        let remember = remember_in(&[&keyring, &session], legacy("session"));
+        fs::write(&remember.legacy, "secret").unwrap();
+        assert_eq!(remember.load().as_deref(), Some("secret"));
+        assert_eq!(session.get().as_deref(), Some("secret"));
+        assert!(!remember.legacy.exists());
+    }
+
+    #[test]
+    fn with_no_store_at_all_remembering_fails_and_writes_nothing() {
+        let keyring = broken();
+        let remember = remember_in(&[&keyring], legacy("nostore"));
+        assert!(remember.remember("secret").is_err());
+        assert!(!remember.legacy.exists());
+    }
+
+    #[test]
+    fn forgetting_clears_every_store_and_the_file() {
+        let (keyring, session) = (Fake::default(), Fake::default());
+        keyring.set("a").unwrap();
+        session.set("b").unwrap();
+        let remember = remember_in(&[&keyring, &session], legacy("forget"));
+        fs::write(&remember.legacy, "c").unwrap();
+        remember.forget();
+        assert_eq!((keyring.get(), session.get()), (None, None));
+        assert!(!remember.legacy.exists());
+        assert_eq!(remember.load(), None);
     }
 }
