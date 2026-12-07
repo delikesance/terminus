@@ -78,7 +78,7 @@ TERMINUS_COMPONENT_GALLERY=button bash scripts/screenshot.sh --out f.png   # or 
 
 ## Constraints
 
-- File budget for `crates/**` and `frontends/rioterm/src/**`: soft 300, **hard 500** lines. `scripts/file-size-allowlist.txt` may only shrink, so split files rather than adding entries.
+- File budget for `crates/**` and `frontends/rioterm/src/**`: soft 300, **hard 500** lines. `scripts/file-size-allowlist.txt` caps each entry's size and may only shrink, so split files rather than adding entries or raising caps.
 - `terminus-bridge` embeds a prebuilt musl `terminus-walk` and never builds it itself. Without it, an empty placeholder is embedded and remote walking fails at runtime:
   `rustup target add x86_64-unknown-linux-musl && cargo build -p terminus-walk --release --target x86_64-unknown-linux-musl`
 - Releases: `misc/prepare-release.sh X.Y.Z`, then `bash scripts/release.sh` (Linux builds need Docker). The tag must be `v` + the `Cargo.toml` version, or the updater would keep re-downloading it.

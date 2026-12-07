@@ -22,9 +22,13 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Check source file size
+        env:
+          # A pull request is compared with the branch it targets.
+          BASE_BRANCH: ${{ github.base_ref || 'main' }}
         run: |
-          git fetch --depth=1 origin main:refs/remotes/origin/main || true
-          scripts/check-file-size.sh
+          git fetch --depth=1 origin "$BASE_BRANCH"
+          FILE_SIZE_BASE_REF=FETCH_HEAD scripts/check-file-size.sh
+          bash scripts/test-file-size.sh
 
       - name: Install Rust toolchain
         run: rustup toolchain install && rustc --version
