@@ -13,31 +13,12 @@ impl Screen<'_> {
     ///
     /// `None` shell means "the app's own shell", which is the local row and the
     /// only case the terminal already knows how to start. The optional env is
-    /// for SSH password hosts (`SSH_ASKPASS`).
+    /// for SSH password hosts (`SSH_ASKPASS`). An SSH host needs its secret
+    /// first: see [`Screen::await_secrets`].
     #[allow(clippy::type_complexity)]
     pub(super) fn shell_for_row(
         &self,
         id: &str,
-    ) -> Result<(Option<Shell>, Option<Vec<(String, String)>>), String> {
-        self.shell_for_row_with(id, true)
-    }
-
-    /// Like [`Self::shell_for_row`] but for callers that append their own
-    /// remote command or no command at all (image paste, tunnels): the args
-    /// end with the destination.
-    #[allow(clippy::type_complexity)]
-    pub(super) fn plain_shell_for_row(
-        &self,
-        id: &str,
-    ) -> Result<(Option<Shell>, Option<Vec<(String, String)>>), String> {
-        self.shell_for_row_with(id, false)
-    }
-
-    #[allow(clippy::type_complexity)]
-    fn shell_for_row_with(
-        &self,
-        id: &str,
-        interactive: bool,
     ) -> Result<(Option<Shell>, Option<Vec<(String, String)>>), String> {
         if id == hosts::LOCAL_ID {
             return Ok((None, None));
@@ -71,43 +52,34 @@ impl Screen<'_> {
             ));
         }
 
-        match self.host_store.hosts().iter().find(|host| host.id == id) {
+        match self.host_row(id) {
             Some(host) => {
-                let password = if host.auth_method == "password" {
-                    match self.host_store.resolve_host_password(id)? {
-                        Some(pw) => Some(pw),
-                        None => {
-                            return Err(crate::hosts::msg::NO_PASSWORD.into());
-                        }
-                    }
-                } else {
-                    None
-                };
-                let identity =
-                    if host.auth_method == "password" || host.auth_method == "gssapi" {
-                        None
-                    } else {
-                        match self.host_store.resolve_host_identity(id)? {
-                            Some(pair) => Some(pair),
-                            None => {
-                                return Err(crate::hosts::msg::NO_SSH_KEY.into());
-                            }
-                        }
-                    };
-                let (mut shell, env) = ssh_shell(
-                    host,
-                    password.as_deref(),
-                    identity.as_ref().map(|(pem, _)| pem.as_str()),
-                    identity.as_ref().and_then(|(_, pass)| pass.as_deref()),
-                )?;
-                if interactive {
-                    interactive_truecolor_login(&mut shell);
-                }
+                let auth = self.ready_secret(host)?;
+                let (shell, env) = shell_with_auth(host, &auth, true)?;
                 Ok((Some(shell), env))
             }
             None => Err(format!("No session is configured for {id}")),
         }
     }
+}
+
+/// [`ssh_shell`] for a host whose secret is at hand.
+#[allow(clippy::type_complexity)]
+pub(super) fn shell_with_auth(
+    host: &hosts::HostRow,
+    (password, identity): &hosts::SftpAuth,
+    interactive: bool,
+) -> Result<(Shell, Option<Vec<(String, String)>>), String> {
+    let (mut shell, env) = ssh_shell(
+        host,
+        password.as_deref(),
+        identity.as_ref().map(|(pem, _)| pem.as_str()),
+        identity.as_ref().and_then(|(_, pass)| pass.as_deref()),
+    )?;
+    if interactive {
+        interactive_truecolor_login(&mut shell);
+    }
+    Ok((shell, env))
 }
 
 /// Terminal type advertised to SSH remotes; see [`ssh_shell`].

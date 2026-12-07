@@ -31,6 +31,7 @@ mod host_row;
 mod probe;
 mod repository;
 mod rows;
+mod secret_request;
 mod store_ops;
 mod sync;
 mod vault;
@@ -54,6 +55,7 @@ mod test_support;
 mod worker_auth_tests;
 #[cfg(test)]
 mod worker_tests;
+pub use secret_request::{SecretRequest, SECRET_TIMEOUT};
 
 pub use self::collapsed::*;
 use self::commands::*;

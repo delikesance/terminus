@@ -208,6 +208,10 @@ impl Screen<'_> {
         else {
             return Ok(());
         };
+        let retry = || super::super::launch_secrets::Launch::Reconnect(route_id);
+        if self.await_secrets(&[&host_id], retry) {
+            return Ok(());
+        }
         if self.vault_locked_for(&host_id) {
             self.open_vault_unlock_for(
                 terminus_ui::PendingVaultAction::ReconnectSession(route_id),

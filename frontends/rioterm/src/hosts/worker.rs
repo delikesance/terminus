@@ -421,10 +421,12 @@ pub(super) fn worker(
             Command::ResolveHostPassword { id, reply } => {
                 let result = resolve_host_password(&runtime, &store, vault.as_ref(), &id);
                 let _ = reply.send(result);
+                wake();
             }
             Command::ResolveHostIdentity { id, reply } => {
                 let result = resolve_host_identity(&runtime, &store, vault.as_ref(), &id);
                 let _ = reply.send(result);
+                wake();
             }
             Command::ResolveSftpAuth { id, auth_method } => {
                 let result = sftp_auth_for(

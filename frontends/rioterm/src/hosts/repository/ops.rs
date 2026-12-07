@@ -67,23 +67,6 @@ impl HostRepository {
         });
     }
 
-    /// Unseal the stored SSH password for `host_id`, if any.
-    ///
-    /// Returns `Ok(None)` when there is no sealed credential yet. Errors when
-    /// the vault is locked or the id is invalid.
-    pub fn resolve_host_password(&self, host_id: &str) -> Result<Option<String>, String> {
-        let (reply_tx, reply_rx) = channel();
-        self.commands
-            .send(Command::ResolveHostPassword {
-                id: host_id.to_string(),
-                reply: reply_tx,
-            })
-            .map_err(|_| "Host store is unavailable".to_string())?;
-        reply_rx
-            .recv_timeout(std::time::Duration::from_secs(5))
-            .map_err(|_| "Timed out reading the stored password".to_string())?
-    }
-
     /// Ask the worker for `host_id`'s SFTP credentials without waiting:
     /// they arrive through [`Self::drain`], see
     /// [`Self::take_sftp_auth_replies`].
@@ -110,6 +93,7 @@ impl HostRepository {
     /// Load the managed OpenSSH private key for `host_id` (PEM + optional passphrase).
     ///
     /// Returns `Ok(None)` when the host is not key-auth or has no identity.
+    #[cfg(test)]
     pub fn resolve_host_identity(
         &self,
         host_id: &str,
