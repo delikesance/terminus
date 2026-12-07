@@ -31,6 +31,8 @@ mod worker;
 #[cfg(test)]
 mod cancel_tests;
 #[cfg(test)]
+mod edit_tests;
+#[cfg(test)]
 mod retry_tests;
 #[cfg(test)]
 mod tests;

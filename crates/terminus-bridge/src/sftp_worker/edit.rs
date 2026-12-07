@@ -11,6 +11,32 @@ pub(super) struct EditSession {
     /// True after a local change is detected; upload after one stable poll.
     pub(super) dirty: bool,
     pub(super) stable_polls: u8,
+    /// Upload attempts failed in a row, spacing the retries.
+    pub(super) failures: u8,
+}
+
+impl EditSession {
+    /// A save the server has not received: queued, failed, or not yet seen.
+    fn has_unsent_changes(&self) -> bool {
+        self.dirty
+            || std::fs::metadata(&self.local_path).is_ok_and(|meta| {
+                meta.len() != self.last_len
+                    || meta.modified().ok() != Some(self.last_mtime)
+            })
+    }
+
+    /// Delete the temp copy, unless it holds the only copy of a save.
+    fn discard(&self) {
+        if self.has_unsent_changes() {
+            tracing::warn!(
+                local = %self.local_path.display(),
+                remote = %self.remote_path,
+                "edit closed with unsent changes: local file kept"
+            );
+        } else {
+            cleanup_edit_temp(&self.local_path);
+        }
+    }
 }
 
 pub(super) fn drop_edit_sessions_for_side(
@@ -19,7 +45,7 @@ pub(super) fn drop_edit_sessions_for_side(
 ) {
     sessions.retain(|s| {
         if s.side == side {
-            cleanup_edit_temp(&s.local_path);
+            s.discard();
             false
         } else {
             true
@@ -29,7 +55,7 @@ pub(super) fn drop_edit_sessions_for_side(
 
 pub(super) fn drop_all_edit_sessions(sessions: &mut Vec<EditSession>) {
     for session in sessions.drain(..) {
-        cleanup_edit_temp(&session.local_path);
+        session.discard();
     }
 }
 
@@ -93,6 +119,7 @@ pub(super) async fn start_edit_remote(
         last_len: len,
         dirty: false,
         stable_polls: 0,
+        failures: 0,
     });
 
     emit(
@@ -131,6 +158,7 @@ pub(super) async fn poll_edit_sessions(
             session.last_len = len;
             session.dirty = true;
             session.stable_polls = 0;
+            session.failures = 0;
             continue;
         }
 
@@ -141,7 +169,8 @@ pub(super) async fn poll_edit_sessions(
         session.stable_polls = session.stable_polls.saturating_add(1);
         // Two stable polls (~1s) avoids half-written saves from editors that
         // truncate-then-write or rewrite via temp+rename.
-        if session.stable_polls < 2 {
+        // Each failure in a row doubles the wait, up to 64 polls.
+        if session.stable_polls < 2 << session.failures.min(5) {
             continue;
         }
 
@@ -156,21 +185,19 @@ pub(super) async fn poll_edit_sessions(
         session.stable_polls = 0;
     }
 
-    for (_idx, id, side, remote_path, local_path) in to_upload {
-        let Some(conn) = conn_ref(left, right, side) else {
-            emit(events, wake, SftpEvent::Failed(not_connected(side)));
-            continue;
+    for (idx, id, side, remote_path, local_path) in to_upload {
+        // The baseline stays what was queued: a save made while this upload
+        // runs is seen as a change on the next poll.
+        let sent = match conn_ref(left, right, side) {
+            Some(conn) => transfer_upload(conn, &local_path, &remote_path, events, wake)
+                .await
+                .map(|()| conn),
+            None => Err(not_connected(side)),
         };
-        match transfer_upload(conn, &local_path, &remote_path, events, wake).await {
-            Ok(()) => {
-                // Refresh baseline after upload in case the editor touched the file again.
-                if let Ok(meta) = std::fs::metadata(&local_path) {
-                    if let Some(session) = sessions.iter_mut().find(|s| s.id == id) {
-                        session.last_mtime =
-                            meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-                        session.last_len = meta.len();
-                    }
-                }
+        let session = &mut sessions[idx];
+        match sent {
+            Ok(conn) => {
+                session.failures = 0;
                 emit(
                     events,
                     wake,
@@ -182,7 +209,15 @@ pub(super) async fn poll_edit_sessions(
                 let parent = parent_remote(&remote_path);
                 emit_listed_remote(events, wake, side, conn, &parent).await;
             }
-            Err(err) => emit(events, wake, SftpEvent::Failed(err)),
+            Err(err) => {
+                session.dirty = true;
+                // Report once: `Failed` also clears the UI's transfer state,
+                // which silent retries must not keep doing.
+                if session.failures == 0 {
+                    emit(events, wake, SftpEvent::Failed(err));
+                }
+                session.failures = session.failures.saturating_add(1);
+            }
         }
     }
 }
