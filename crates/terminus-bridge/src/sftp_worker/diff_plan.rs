@@ -114,7 +114,7 @@ pub(super) async fn plan_via_exec_manifest(
             total: 0,
         },
     );
-    let (walk_bin, remote_env) = walk_remote::ensure_remote_walk(conn).await?;
+    let (walk_bin, _) = walk_remote::ensure_remote_walk(conn).await?;
 
     emit(
         events,
@@ -154,13 +154,8 @@ pub(super) async fn plan_via_exec_manifest(
                 total: suspects.len() as u64,
             },
         );
-        let remote_fut = walk_remote::remote_walk_hash(
-            conn,
-            &walk_bin,
-            remote_root,
-            &suspects,
-            &remote_env.tmp,
-        );
+        let remote_fut =
+            walk_remote::remote_walk_hash(conn, &walk_bin, remote_root, &suspects);
         let local_fut = tokio::task::spawn_blocking({
             let p = local_root.to_path_buf();
             let s = suspects.clone();

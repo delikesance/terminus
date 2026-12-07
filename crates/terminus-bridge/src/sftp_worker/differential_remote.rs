@@ -39,8 +39,8 @@ pub(super) async fn transfer_folder_differential_remote_to_remote(
         walk_remote::ensure_remote_walk(from),
         walk_remote::ensure_remote_walk(to),
     );
-    let (walk_from, env_from) = from_walk?;
-    let (walk_to, env_to) = to_walk?;
+    let (walk_from, _) = from_walk?;
+    let (walk_to, _) = to_walk?;
 
     emit(
         events,
@@ -75,20 +75,8 @@ pub(super) async fn transfer_folder_differential_remote_to_remote(
                 },
             );
             let (hf, ht) = tokio::join!(
-                walk_remote::remote_walk_hash(
-                    from,
-                    &walk_from,
-                    from_path,
-                    &suspects,
-                    &env_from.tmp
-                ),
-                walk_remote::remote_walk_hash(
-                    to,
-                    &walk_to,
-                    &dest_root,
-                    &suspects,
-                    &env_to.tmp
-                ),
+                walk_remote::remote_walk_hash(from, &walk_from, from_path, &suspects),
+                walk_remote::remote_walk_hash(to, &walk_to, &dest_root, &suspects),
             );
             digests_from = hf?;
             digests_to = ht?;

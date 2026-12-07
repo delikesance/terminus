@@ -32,47 +32,12 @@ fn embedded_walk_bytes() -> &'static [u8] {
     include_bytes!(concat!(env!("OUT_DIR"), "/terminus-walk.embedded"))
 }
 
-/// Materialize the embedded walker to a stable cache path (chmod +x).
-fn extract_embedded_walk_binary() -> Result<PathBuf, String> {
-    let bytes = embedded_walk_bytes();
-    if bytes.is_empty() {
-        return Err(
-            "terminus-walk was not embedded at build time; run: cargo build -p terminus-walk --release --target x86_64-unknown-linux-musl && cargo build -p terminus-bridge"
-                .into(),
-        );
-    }
-    let dir = std::env::temp_dir().join("terminus-walk-bin");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let dest = dir.join(format!(
-        "{TOOL_NAME}-v{TOOL_VERSION}-{}",
-        std::env::consts::ARCH
-    ));
-    let need_write = match std::fs::metadata(&dest) {
-        Ok(m) => m.len() != bytes.len() as u64,
-        Err(_) => true,
-    };
-    if need_write {
-        std::fs::write(&dest, bytes)
-            .map_err(|e| format!("extract terminus-walk: {e}"))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mut perms = std::fs::metadata(&dest)
-                .map_err(|e| e.to_string())?
-                .permissions();
-            perms.set_mode(0o755);
-            std::fs::set_permissions(&dest, perms).map_err(|e| e.to_string())?;
-        }
-    }
-    Ok(dest)
-}
-
-/// Locate a **portable** walker: search disk first, else extract the embedded musl binary.
-pub(super) fn find_local_walk_binary() -> Result<PathBuf, String> {
+/// A walker found on disk, overriding the embedded one.
+fn find_local_walk_binary() -> Result<Option<PathBuf>, String> {
     if let Ok(p) = std::env::var("TERMINUS_WALK_BIN") {
         let p = PathBuf::from(p);
         if p.is_file() {
-            return Ok(p);
+            return Ok(Some(p));
         }
         return Err(format!(
             "TERMINUS_WALK_BIN set but not a file: {}",
@@ -124,15 +89,69 @@ pub(super) fn find_local_walk_binary() -> Result<PathBuf, String> {
     for candidate in &candidates {
         if candidate.is_file() {
             let resolved = candidate.canonicalize().map_err(|e| e.to_string())?;
-            return Ok(resolved);
+            return Ok(Some(resolved));
         }
     }
-
-    // Disk miss → extract the musl binary that was embedded when terminus-bridge was built.
-    extract_embedded_walk_binary()
+    Ok(None)
 }
 
-/// Upload `terminus-walk` once per remote (versioned path under remote tmp).
+/// The **portable** walker to upload: a disk override, else the embedded musl
+/// binary. The embedded bytes are never written to the local disk.
+async fn walk_binary_bytes() -> Result<Vec<u8>, String> {
+    if let Some(path) = find_local_walk_binary()? {
+        return tokio::fs::read(&path)
+            .await
+            .map_err(|e| format!("read {}: {e}", path.display()));
+    }
+    let bytes = embedded_walk_bytes();
+    if bytes.is_empty() {
+        return Err(
+            "terminus-walk was not embedded at build time; run: cargo build -p terminus-walk --release --target x86_64-unknown-linux-musl && cargo build -p terminus-bridge"
+                .into(),
+        );
+    }
+    Ok(bytes.to_vec())
+}
+
+/// Command preparing the per-user helper directory under the shared `tmp`.
+///
+/// A directory that is a link or owned by someone else is never used: a fresh
+/// random one replaces it, so squatting the name cannot block syncing. Prints
+/// `<reusable> <dir>`, `1` only when `name` inside is our own executable
+/// regular file. One line under `sh -c`, whatever the login shell is.
+pub(super) fn prepare_helper_script(tmp: &str, name: &str) -> String {
+    let script = format!(
+        concat!(
+            "set -e; umask 077; ",
+            "d={tmp}/terminus-walk-$(id -u); ",
+            "mkdir \"$d\" 2>/dev/null || :; ",
+            "if [ -L \"$d\" ] || [ ! -d \"$d\" ] || [ ! -O \"$d\" ]; then ",
+            "d=$(mktemp -d {tmp}/terminus-walk-XXXXXX); fi; ",
+            "chmod 700 \"$d\"; ",
+            "f=\"$d\"/{name}; have=0; ",
+            "if [ ! -L \"$f\" ] && [ -f \"$f\" ] && [ -O \"$f\" ] && [ -x \"$f\" ]; ",
+            "then have=1; fi; ",
+            "echo \"$have $d\"",
+        ),
+        tmp = shell_quote(tmp.trim_end_matches('/')),
+        name = shell_quote(name),
+    );
+    format!("sh -c {}", shell_quote(&script))
+}
+
+/// `(reusable, directory)` from the script output, ignoring anything a shell
+/// startup file printed before it.
+pub(super) fn parse_helper_report(stdout: &str) -> Option<(bool, &str)> {
+    let (have, dir) = stdout.trim_end().lines().last()?.split_once(' ')?;
+    let have = match have {
+        "0" => false,
+        "1" => true,
+        _ => return None,
+    };
+    dir.starts_with('/').then_some((have, dir))
+}
+
+/// Upload `terminus-walk` once per remote, into a private directory under tmp.
 pub(super) async fn ensure_remote_walk(
     conn: &SftpConnection,
 ) -> Result<(String, RemoteEnv), String> {
@@ -148,34 +167,47 @@ pub(super) async fn ensure_remote_walk(
         ));
     }
 
-    let remote_bin = format!(
-        "{}/.{}-v{}-{}",
-        env.tmp.trim_end_matches('/'),
-        TOOL_NAME,
-        TOOL_VERSION,
-        remote_arch
+    // Named by content, inside a directory only this user can write: another
+    // account on the server can neither plant nor replace what we execute.
+    let bytes = walk_binary_bytes().await?;
+    let name = format!(
+        "{TOOL_NAME}-v{TOOL_VERSION}-{remote_arch}-{}",
+        &blake3::hash(&bytes).to_hex()[..16]
     );
-
+    let script = prepare_helper_script(&env.tmp, &name);
+    let (code, stdout, stderr) = conn.exec(&script).await.map_err(|e| e.to_string())?;
+    let report = String::from_utf8_lossy(&stdout);
+    let Some((have, dir)) = parse_helper_report(&report).filter(|_| code == 0) else {
+        return Err(format!(
+            "cannot prepare terminus-walk directory: {}",
+            String::from_utf8_lossy(&stderr)
+        ));
+    };
+    let remote_bin = format!("{dir}/{name}");
     let ver_cmd = format!("{} --version", shell_quote(&remote_bin));
-    if let Ok((0, stdout, _)) = conn.exec(&ver_cmd).await {
-        let out = String::from_utf8_lossy(&stdout);
-        if out.contains(TOOL_NAME) && out.contains(TOOL_VERSION) {
-            return Ok((remote_bin, env));
+    if have {
+        if let Ok((0, stdout, _)) = conn.exec(&ver_cmd).await {
+            if String::from_utf8_lossy(&stdout).contains(TOOL_VERSION) {
+                return Ok((remote_bin, env));
+            }
         }
     }
 
-    let local_bin = find_local_walk_binary()?;
-    let bytes = tokio::fs::read(&local_bin)
-        .await
-        .map_err(|e| format!("read {}: {e}", local_bin.display()))?;
-    conn.write(&remote_bin, &bytes)
+    // Upload under a unique name and move into place: two syncs reaching the
+    // same host at once must not overwrite each other's half-written file.
+    let upload = format!("{remote_bin}.{}", uuid::Uuid::new_v4().simple());
+    conn.write(&upload, &bytes)
         .await
         .map_err(|e| format!("upload terminus-walk: {e}"))?;
-    let chmod = format!("chmod +x -- {}", shell_quote(&remote_bin));
-    let (code, _, stderr) = conn.exec(&chmod).await.map_err(|e| e.to_string())?;
+    let publish = format!(
+        "chmod 700 {upload} && mv -f {upload} {bin}",
+        upload = shell_quote(&upload),
+        bin = shell_quote(&remote_bin)
+    );
+    let (code, _, stderr) = conn.exec(&publish).await.map_err(|e| e.to_string())?;
     if code != 0 {
         return Err(format!(
-            "chmod terminus-walk failed: {}",
+            "install terminus-walk failed: {}",
             String::from_utf8_lossy(&stderr)
         ));
     }
@@ -211,16 +243,14 @@ pub(super) async fn remote_walk_hash(
     walk_bin: &str,
     root: &str,
     rels: &[String],
-    tmp: &str,
 ) -> Result<terminus_walk::DigestMap, String> {
     if rels.is_empty() {
         return Ok(terminus_walk::DigestMap::new());
     }
-    let list_path = format!(
-        "{}/.terminus-walk-hash-{}.list",
-        tmp.trim_end_matches('/'),
-        std::process::id()
-    );
+    let (private_dir, _) = walk_bin
+        .rsplit_once('/')
+        .ok_or_else(|| format!("unexpected helper path: {walk_bin}"))?;
+    let list_path = format!("{private_dir}/hash-{}.list", uuid::Uuid::new_v4());
     let mut list = Vec::new();
     for rel in rels {
         list.extend_from_slice(rel.as_bytes());

@@ -29,6 +29,8 @@ mod cancel_tests;
 mod retry_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(all(test, unix))]
+mod walk_remote_tests;
 
 use self::archive::*;
 use self::commands::*;
