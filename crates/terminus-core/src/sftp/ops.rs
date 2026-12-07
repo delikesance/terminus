@@ -3,7 +3,7 @@ use std::pin::Pin;
 
 use chrono::{DateTime, Utc};
 use tokio::time::timeout;
-use tracing::debug;
+use tracing::{debug, warn};
 
 use crate::error::{Error, Result};
 
@@ -19,6 +19,12 @@ impl SftpSession {
 
         let mut entries: Vec<SftpEntry> = Vec::new();
         for entry in dir {
+            // A hostile server could list `../x` and have it written outside
+            // the folder being downloaded.
+            if !is_entry_name(&entry.file_name()) {
+                warn!(path = %resolved, name = ?entry.file_name(), "sftp: unsafe name");
+                continue;
+            }
             let mut metadata = entry.metadata();
             // readdir reports lstat attributes: resolve symlinks so a link to
             // a directory browses like one (a dangling link stays a file).
@@ -247,4 +253,25 @@ pub(super) fn is_no_such_file(err: &russh_sftp::client::error::Error) -> bool {
         russh_sftp::client::error::Error::Status(status)
             if status.status_code == russh_sftp::protocol::StatusCode::NoSuchFile
     )
+}
+
+/// Whether a server-supplied entry name is a single path component, safe to
+/// join onto a local or remote directory.
+fn is_entry_name(name: &str) -> bool {
+    !(matches!(name, "" | "." | "..")
+        || name.contains(['/', '\0'])
+        || (cfg!(windows) && (name.contains(['\\', ':']) || name.ends_with(['.', ' ']))))
+}
+
+#[cfg(test)]
+mod name_tests {
+    #[test]
+    fn only_single_path_components_are_listed() {
+        for name in ["", ".", "..", "../.bashrc", "/etc/passwd", "a/b", "a\0b"] {
+            assert!(!super::is_entry_name(name), "{name:?} accepted");
+        }
+        for name in [".bashrc", "..b", "a.txt", "with space", "é"] {
+            assert!(super::is_entry_name(name), "{name:?} refused");
+        }
+    }
 }
