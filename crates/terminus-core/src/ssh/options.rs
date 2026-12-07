@@ -148,3 +148,20 @@ pub enum SshEvent {
     /// Channel closed: the transport is gone.
     Closed,
 }
+
+/// Run one step of setting a connection up, within `connect_timeout`: a server
+/// can finish the handshake and then stop answering.
+pub(super) async fn within_budget<T>(
+    opts: &SshConnectOptions,
+    step: &str,
+    work: impl std::future::Future<Output = crate::error::Result<T>>,
+) -> crate::error::Result<T> {
+    tokio::time::timeout(opts.connect_timeout, work)
+        .await
+        .unwrap_or_else(|_| {
+            Err(crate::error::Error::TimeoutError(format!(
+                "SSH {step} with {}:{} timed out after {:?}",
+                opts.hostname, opts.port, opts.connect_timeout
+            )))
+        })
+}
