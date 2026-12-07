@@ -13,12 +13,17 @@ pub enum TunnelEvent {
     Exited { id: String, message: String },
 }
 
+/// How long an exited `ssh` may take to hand over its last output.
+const OUTPUT_GRACE: Duration = Duration::from_millis(200);
+
 struct Proc {
     child: Child,
     started: Instant,
     stderr: Arc<Mutex<String>>,
     reader: Option<std::thread::JoinHandle<()>>,
     reported: bool,
+    /// When the exit was first seen, while the last output is still in flight.
+    exited: Option<Instant>,
     /// Temp key / askpass files of this ssh, removed when it is reaped.
     _secrets: crate::ssh_secrets::SecretFiles,
 }
@@ -101,6 +106,7 @@ impl TunnelRegistry {
                 stderr,
                 reader,
                 reported: false,
+                exited: None,
                 _secrets: secrets,
             },
         );
@@ -153,15 +159,12 @@ impl TunnelRegistry {
         for (id, p) in self.procs.iter_mut() {
             match p.child.try_wait() {
                 Ok(Some(status)) => {
-                    // The reader thread usually has the last line in flight.
-                    if let Some(reader) = p.reader.take() {
-                        let end = Instant::now() + Duration::from_millis(200);
-                        while !reader.is_finished() && Instant::now() < end {
-                            std::thread::sleep(Duration::from_millis(2));
-                        }
-                        if reader.is_finished() {
-                            let _ = reader.join();
-                        }
+                    // The reader thread usually has the last line in flight:
+                    // give it until a later poll, never wait here.
+                    let seen = *p.exited.get_or_insert_with(Instant::now);
+                    let reading = p.reader.as_ref().is_some_and(|r| !r.is_finished());
+                    if reading && seen.elapsed() < OUTPUT_GRACE {
+                        continue;
                     }
                     let text = p.stderr.lock().map(|s| s.clone()).unwrap_or_default();
                     events.push(TunnelEvent::Exited {
