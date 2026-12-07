@@ -6,6 +6,8 @@
 // were retired from https://github.com/alacritty/alacritty/blob/c39c3c97f1a1213418c3629cc59a1d46e34070e0/alacritty/src/input.rs
 // which is licensed under Apache 2.0 license.
 
+#[cfg(all(test, unix))]
+mod askpass_tests;
 mod chrome;
 pub(crate) mod chrome_input;
 pub(crate) mod clipboard;

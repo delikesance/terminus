@@ -4,7 +4,7 @@ use super::Screen;
 use crate::hosts;
 use crate::ssh_secrets::{
     private_temp_dir, sweep_legacy_secret_dirs, sweep_stale_secrets, write_private_file,
-    ASKPASS_DIR, ASKPASS_FILE_ENV, IDENTITY_DIR,
+    ASKPASS_DIR, ASKPASS_FILE_ENV, ASKPASS_FOR_ENV, ASKPASS_PORT_ENV, IDENTITY_DIR,
 };
 use rio_backend::config::Shell;
 
@@ -183,6 +183,8 @@ pub(super) fn ssh_shell(
         env.extend([
             ("SSH_ASKPASS".into(), askpass.to_string_lossy().into_owned()),
             ("SSH_ASKPASS_REQUIRE".into(), "force".into()),
+            (ASKPASS_FOR_ENV.into(), destination.clone()),
+            (ASKPASS_PORT_ENV.into(), host.port.to_string()),
             (
                 ASKPASS_FILE_ENV.into(),
                 secret_file.to_string_lossy().into_owned(),
@@ -210,6 +212,8 @@ pub(super) fn ssh_shell(
             env.extend([
                 ("SSH_ASKPASS".into(), askpass.to_string_lossy().into_owned()),
                 ("SSH_ASKPASS_REQUIRE".into(), "force".into()),
+                (ASKPASS_FOR_ENV.into(), destination.clone()),
+                (ASKPASS_PORT_ENV.into(), host.port.to_string()),
                 (
                     ASKPASS_FILE_ENV.into(),
                     secret_file.to_string_lossy().into_owned(),
@@ -336,10 +340,7 @@ pub(super) fn write_ssh_askpass(
         "@echo off\r\nif not defined TERMINUS_SSH_ASKPASS_FILE exit /b 1\r\ntype \"%TERMINUS_SSH_ASKPASS_FILE%\"\r\n",
     );
     #[cfg(not(windows))]
-    let (name, script) = (
-        "askpass.sh",
-        "#!/bin/sh\n# Terminus SSH_ASKPASS helper — prints the sealed password file.\nif [ -z \"$TERMINUS_SSH_ASKPASS_FILE\" ] || [ ! -f \"$TERMINUS_SSH_ASKPASS_FILE\" ]; then\n  exit 1\nfi\ncat \"$TERMINUS_SSH_ASKPASS_FILE\"\n",
-    );
+    let (name, script) = ("askpass.sh", include_str!("askpass.sh"));
     // Always rewrite the helper: the directory is private, and the content
     // must be ours even if an older build left a different one behind.
     let askpass = dir.join(name);
