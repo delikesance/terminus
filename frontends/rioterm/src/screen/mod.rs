@@ -18,6 +18,7 @@ mod history;
 mod image_paste;
 mod island;
 mod keys;
+mod launch_secrets;
 mod mouse;
 mod palette;
 mod palette_tunnels;
@@ -90,6 +91,7 @@ pub struct Screen<'screen> {
     pending_host_connect: bool,
     /// After a vault-unlock prompt succeeds, retry this action once.
     pending_vault_continue: Option<terminus_ui::PendingVaultAction>,
+    launches: launch_secrets::PendingLaunches,
     /// Tabs saved for the next launch; see `screen/saved_tabs.rs`.
     saved_tabs: saved_tabs::SavedTabsState,
     /// When the sidebar's connecting indicator started. Drives the orbit
@@ -489,6 +491,7 @@ impl Screen<'_> {
             pending_host_select: None,
             pending_host_connect: false,
             pending_vault_continue: None,
+            launches: Default::default(),
             saved_tabs: saved_tabs::SavedTabsState::new(config.startup.restore_tabs),
             connecting_started: None,
             background_connecting: Vec::new(),

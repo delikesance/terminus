@@ -41,6 +41,7 @@ impl Screen<'_> {
         let input = self.context_manager.current().messenger.channel.clone();
         let report = self.paste_errors.reporter();
         paste_upload_result("File drop failed", input, bracketed, report, move || {
+            let ssh = (ssh.connect)()?;
             upload_file(&ssh, &name, file).map(|remote| quote_for_shell(&remote, windows))
         })
     }

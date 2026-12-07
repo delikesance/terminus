@@ -137,6 +137,7 @@ impl Screen<'_> {
         let input = self.context_manager.current().messenger.channel.clone();
         let report = self.paste_errors.reporter();
         paste_upload_result("Image upload failed", input, bracketed, report, move || {
+            let ssh = (ssh.connect)()?;
             upload_file(&ssh, &name, std::io::Cursor::new(png))
         })
     }

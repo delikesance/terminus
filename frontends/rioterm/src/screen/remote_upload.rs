@@ -49,24 +49,36 @@ impl RemoteOs {
 }
 
 impl Screen<'_> {
-    pub(super) fn ssh_upload_for(&self, id: &str) -> Result<SshUpload, String> {
-        let (shell, env) = self.plain_shell_for_row(id)?;
-        let shell = shell.ok_or("not an SSH host")?;
-        let os_id = self
-            .host_store
-            .hosts()
-            .iter()
-            .find(|host| host.id == id)
-            .and_then(|host| host.os_id.as_deref());
-        let os = RemoteOs::of(os_id);
-        Ok(SshUpload {
-            program: shell.program.unwrap_or_else(|| "ssh".to_string()),
-            tab_args: shell.args,
-            env: env.unwrap_or_default(),
+    /// What an upload to host `id` needs. The returned closure waits for the
+    /// host's secret, so call it on the upload thread.
+    pub(super) fn ssh_upload_for(&self, id: &str) -> Result<PreparedUpload, String> {
+        let host = self.host_row(id).ok_or("not an SSH host")?.clone();
+        let request = self.host_store.request_secret(&host);
+        let os = RemoteOs::of(host.os_id.as_deref());
+        let dir = os.configured_dir(&self.context_manager.config.uploads);
+        Ok(PreparedUpload {
             os,
-            dir: os.configured_dir(&self.context_manager.config.uploads),
+            connect: Box::new(move || {
+                let auth = match request {
+                    Some(request) => request.wait()?,
+                    None => Default::default(),
+                };
+                let (shell, env) = super::shell::shell_with_auth(&host, &auth, false)?;
+                Ok(SshUpload {
+                    program: shell.program.unwrap_or_else(|| "ssh".to_string()),
+                    tab_args: shell.args,
+                    env: env.unwrap_or_default(),
+                    os,
+                    dir,
+                })
+            }),
         })
     }
+}
+
+pub(super) struct PreparedUpload {
+    pub os: RemoteOs,
+    pub connect: Box<dyn FnOnce() -> Result<SshUpload, String> + Send>,
 }
 
 /// Runs `upload` on its own thread, since the UI must not wait on the network.

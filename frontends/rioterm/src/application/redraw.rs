@@ -164,6 +164,15 @@ impl Application<'_> {
                     }
                 }
 
+                // Secrets arrived: run the actions that were waiting.
+                if route
+                    .window
+                    .screen
+                    .resume_launches(&mut self.router.clipboard)
+                {
+                    route.request_redraw();
+                }
+
                 // The hosts just loaded: reopen last launch's tabs.
                 if route
                     .window

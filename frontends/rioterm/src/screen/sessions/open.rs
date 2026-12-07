@@ -1,5 +1,6 @@
 //! Screen sessions: open.
 
+use super::super::launch_secrets::Launch;
 use super::super::Screen;
 use crate::context::next_rich_text_id;
 use crate::hosts;
@@ -14,6 +15,18 @@ impl Screen<'_> {
             .host_id
             .clone()
             .unwrap_or_else(|| hosts::LOCAL_ID.to_string());
+        self.create_tab_for(host_id, clipboard);
+    }
+
+    pub(in crate::screen) fn create_tab_for(
+        &mut self,
+        host_id: String,
+        clipboard: &mut Clipboard,
+    ) {
+        let retry = || Launch::NewTab(host_id.clone());
+        if self.await_secrets(&[&host_id], retry) {
+            return;
+        }
         let (shell, env) = match self.shell_for_row(&host_id) {
             Ok(launch) => launch,
             Err(err) => {
@@ -150,6 +163,9 @@ impl Screen<'_> {
             }
         }
 
+        if self.await_secrets(&[id], || Launch::OpenHost(id.to_string())) {
+            return Ok(());
+        }
         let (shell, env) = match self.shell_for_row(id) {
             Ok(launch) => launch,
             Err(err) if err.contains("Unlock the vault") => {

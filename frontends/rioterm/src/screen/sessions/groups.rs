@@ -102,8 +102,14 @@ impl Screen<'_> {
         group_id: &str,
         clipboard: &mut Clipboard,
     ) -> Result<(), String> {
+        let ids = self.group_host_ids(group_id);
+        let wanted: Vec<&str> = ids.iter().map(String::as_str).collect();
+        let retry = || super::super::launch_secrets::Launch::Group(group_id.to_string());
+        if self.await_secrets(&wanted, retry) {
+            return Ok(());
+        }
         let mut first_error = None;
-        for id in self.group_host_ids(group_id) {
+        for id in ids {
             if let Err(err) = self.open_host_session(&id, clipboard) {
                 first_error.get_or_insert(err);
             }

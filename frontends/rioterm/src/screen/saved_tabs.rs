@@ -10,6 +10,7 @@
 //! window neither reopens the tabs again nor overwrites the list with its
 //! own.
 
+use super::launch_secrets::Launch;
 use super::Screen;
 use crate::hosts;
 use rio_backend::clipboard::Clipboard;
@@ -149,7 +150,23 @@ impl Screen<'_> {
         let Some(saved) = SavedTabs::load(&file_path()) else {
             return false;
         };
+        let wanted: Vec<&str> =
+            saved.to_open().map(|(_, t)| t.host_id.as_str()).collect();
+        if self.await_secrets(&wanted, || Launch::Restore(saved.clone())) {
+            // Still part of what gets saved while the answers are awaited.
+            self.saved_tabs.unrestored =
+                saved.to_open().map(|(_, t)| t.clone()).collect();
+            return false;
+        }
+        self.open_saved_tabs(saved, clipboard);
+        true
+    }
 
+    pub(super) fn open_saved_tabs(
+        &mut self,
+        saved: SavedTabs,
+        clipboard: &mut Clipboard,
+    ) {
         if let (Some(home), Some(name)) =
             (self.context_manager.find_home_tab(), saved.home_title())
         {
@@ -176,7 +193,6 @@ impl Screen<'_> {
         }
         // Don't write back what was just read.
         self.saved_tabs.written = Some(self.tabs_snapshot());
-        true
     }
 
     /// Open a tab for each of `tabs`. A host that needs the vault while it
@@ -188,6 +204,11 @@ impl Screen<'_> {
         tabs: Vec<SavedTab>,
         clipboard: &mut Clipboard,
     ) -> Vec<Option<usize>> {
+        let wanted: Vec<&str> = tabs.iter().map(|t| t.host_id.as_str()).collect();
+        if self.await_secrets(&wanted, || Launch::Reopen(tabs.clone())) {
+            self.saved_tabs.unrestored = tabs;
+            return Vec::new();
+        }
         let mut opened = Vec::new();
         let mut locked = Vec::new();
         for tab in tabs {

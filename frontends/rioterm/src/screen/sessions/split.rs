@@ -46,6 +46,15 @@ impl Screen<'_> {
             return;
         };
 
+        let route_id = self.context_manager.current().route_id;
+        let retry = || super::super::launch_secrets::Launch::Split {
+            route_id,
+            down: split_down,
+        };
+        if self.await_secrets(&[&id], retry) {
+            return;
+        }
+
         // Never fall back to a local shell for a host pane: a locked vault
         // or a missing credential is reported instead.
         let (shell, env) = match self.shell_for_row(&id) {

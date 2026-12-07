@@ -29,6 +29,10 @@ impl Screen<'_> {
         id: &str,
         clipboard: &mut Clipboard,
     ) -> Result<(), String> {
+        let retry = || super::super::launch_secrets::Launch::AddSession(id.to_string());
+        if self.await_secrets(&[id], retry) {
+            return Ok(());
+        }
         let (shell, env) = match self.shell_for_row(id) {
             Ok(launch) => launch,
             Err(err) if err.contains("Unlock the vault") => {
