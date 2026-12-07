@@ -72,10 +72,10 @@ class LinuxReleaseTests(unittest.TestCase):
     def release_tree(self, binary):
         root = self.work / "repo"
         (root / "scripts").mkdir(parents=True)
-        for name in ("release.sh", "build-linux-release.sh", "check-linux-release.py"):
+        for name in ("release.sh", "build-linux-release.sh", "check-linux-release.py",
+                     "docker-user.sh"):
             if (ROOT / "scripts" / name).exists():
                 shutil.copy(ROOT / "scripts" / name, root / "scripts" / name)
-        (root / "scripts/sign-release.sh").write_text("#!/bin/sh\nexit 0\n")
         (root / "Cargo.toml").write_text('[workspace.package]\nversion = "1.2.3"\n')
         shutil.copy(ROOT / "rust-toolchain.toml", root)
         (root / "misc").mkdir()

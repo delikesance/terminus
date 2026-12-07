@@ -32,6 +32,21 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
+  release-scripts:
+    name: Release scripts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      # Stand-ins replace the build tools: nothing is built or published.
+      - name: Test the release scripts
+        run: |
+          bash scripts/test-release-guards.sh
+          bash scripts/test-release-bump.sh
+          bash scripts/test-release-partial.sh
+          python3 scripts/test-linux-release.py
+
   test:
     name: Build and test
     runs-on: ubuntu-24.04
