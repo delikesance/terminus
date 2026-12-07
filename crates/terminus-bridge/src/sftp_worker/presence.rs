@@ -28,16 +28,13 @@ pub(super) async fn guard_remote(
     to: &SftpConnection,
     dest_root: &str,
 ) -> Result<DiffAction, String> {
+    // Anything there is asked about: listing a folder to see whether it is
+    // empty would follow a symlink and let the extract replace the link.
     let replaces = match &action {
-        DiffAction::DownloadFile { relative } => to
+        DiffAction::DownloadFile { relative } | DiffAction::ZipSubtree { relative } => to
             .exists(&join_rel_remote(dest_root, relative))
             .await
             .map_err(|e| e.to_string())?,
-        DiffAction::ZipSubtree { relative } => {
-            let path = join_rel_remote(dest_root, relative);
-            to.exists(&path).await.map_err(|e| e.to_string())?
-                && !to.list(&path).await.is_ok_and(|entries| entries.is_empty())
-        }
         _ => false,
     };
     Ok(ask_if(action, replaces))
