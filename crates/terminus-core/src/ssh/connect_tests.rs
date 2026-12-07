@@ -89,7 +89,7 @@ async fn check_with_policy(
         outcome: Arc::clone(&outcome),
     };
     let key = PublicKey::from_openssh(&format!("ssh-ed25519 {presented}")).unwrap();
-    let accepted = client::Handler::check_server_key(&mut handler, &key)
+    let accepted = client::Handler::check_server_key(&mut handler, &key.into())
         .await
         .unwrap();
     let _ = std::fs::remove_file(known_hosts.path());

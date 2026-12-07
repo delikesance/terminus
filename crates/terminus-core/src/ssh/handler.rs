@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex};
 use tracing::warn;
 
 use russh::client;
-use russh::keys::PublicKey;
+use russh::keys::PublicKeyOrCertificate;
 
 use super::{fingerprint_of, HostKeyOutcome, HostKeyPolicy, KnownHosts};
 use crate::error::{Error, Result};
@@ -19,7 +19,19 @@ pub struct ClientHandler {
 impl client::Handler for ClientHandler {
     type Error = Error;
 
-    async fn check_server_key(&mut self, server_public_key: &PublicKey) -> Result<bool> {
+    async fn check_server_key(
+        &mut self,
+        presented: &PublicKeyOrCertificate,
+    ) -> Result<bool> {
+        // We trust no certificate authority, and ask for no certificate (the
+        // default preferences list none): refuse one offered anyway.
+        let PublicKeyOrCertificate::PublicKey {
+            key: server_public_key,
+            ..
+        } = presented
+        else {
+            return Ok(false);
+        };
         let fingerprint = fingerprint_of(server_public_key);
         let recorded = self.known_hosts.lookup(&self.host, self.port);
         let body = server_public_key

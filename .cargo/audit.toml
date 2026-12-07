@@ -4,9 +4,10 @@
 ignore = [
     "RUSTSEC-2026-0459", # libsqlite3-sys
     "RUSTSEC-2023-0071", # rsa
-    "RUSTSEC-2026-0492", # russh
-    "RUSTSEC-2026-0495", # russh
     "RUSTSEC-2024-0363", # sqlx
+    # zip: all six need `extract`, `ZipStreamReader` or AES, none of which we
+    # use. zip 9 reads `\` as a separator on Unix, which our archive check
+    # does not: adapt it before upgrading.
     "RUSTSEC-2026-0367", # zip
     "RUSTSEC-2026-0368", # zip
     "RUSTSEC-2026-0369", # zip

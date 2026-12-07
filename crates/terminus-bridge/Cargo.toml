@@ -25,7 +25,7 @@ flate2 = "1"
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net", "io-util"] }
 tempfile = "3"
-russh = "0.62.7"
+russh = "0.66.1"
 russh-sftp = "2"
 rand_keygen = { package = "rand", version = "0.10" }
 zip = { version = "2", default-features = false, features = ["deflate"] }

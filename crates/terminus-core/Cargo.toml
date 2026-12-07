@@ -5,7 +5,7 @@ edition = "2021"
 
 [dependencies]
 tokio = { version = "1", features = ["full"] }
-russh = "0.62.7"
+russh = "0.66.1"
 russh-sftp = "2"
 sqlx = { version = "0.7", features = ["sqlite", "runtime-tokio", "chrono"] }
 serde = { version = "1", features = ["derive"] }
