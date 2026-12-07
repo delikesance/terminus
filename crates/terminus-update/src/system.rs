@@ -5,7 +5,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::{Result, UpdateError};
+use crate::{Client, Release, Result, UpdateError};
 
 const PKEXEC: &str = "/usr/bin/pkexec";
 const NIX_PROFILE_ELEMENT: &str = "terminus";
@@ -40,6 +40,21 @@ impl PackageManager {
         ]
     }
 
+    /// [`Self::install_argv`], installing only what still hashes to `sha256`.
+    pub fn verified_install_argv(self, package: &Path, sha256: &str) -> Vec<OsString> {
+        vec![
+            PKEXEC.into(),
+            "--disable-internal-agent".into(),
+            "/bin/sh".into(),
+            "-c".into(),
+            VERIFIED_INSTALL.into(),
+            "terminus-install".into(),
+            package.into(),
+            sha256.into(),
+            self.binary().into(),
+        ]
+    }
+
     /// The command to type when the elevated install is not possible.
     pub fn manual_command(self, package: &Path) -> String {
         let tool = match self {
@@ -47,6 +62,38 @@ impl PackageManager {
             Self::Dnf => "dnf",
         };
         format!("sudo {tool} install {}", package.display())
+    }
+}
+
+/// Run as root with the package, its SHA-256 and the package manager. The
+/// package sits in a directory the user can write to and the password prompt
+/// can stay open for minutes: what gets installed is a root-owned copy, checked
+/// against the hash it was downloaded with.
+const VERIFIED_INSTALL: &str = r#"set -eu
+d=$(mktemp -d)
+trap 'rm -rf "$d"' EXIT
+copy="$d/$(basename -- "$1")"
+cp -- "$1" "$copy"
+if ! printf '%s  %s\n' "$2" "$copy" | sha256sum -c --status -; then
+	echo "the package changed after it was downloaded" >&2
+	exit 1
+fi
+# apt reads it as its own unprivileged user.
+chmod 755 "$d"
+chmod 644 "$copy"
+"$3" install -y "$copy""#;
+
+impl Client {
+    /// [`Client::download_verified`], also returning the hash that was checked.
+    pub fn download_for_install(
+        &self,
+        release: &Release,
+        name: &str,
+        dir: &Path,
+    ) -> Result<(PathBuf, String)> {
+        let hash = self.signed_hash(release, &release.asset_name(name))?;
+        let path = self.download_verified(release, name, dir)?;
+        Ok((path, hash))
     }
 }
 
@@ -193,5 +240,50 @@ mod tests {
     fn a_missing_program_is_an_error() {
         assert!(run_install(&["/nonexistent/prog".into()]).is_err());
         assert!(run_install(&[]).is_err());
+    }
+}
+
+#[cfg(all(test, unix))]
+mod verified_install_tests {
+    use super::*;
+    use sha2::Digest;
+
+    /// Runs the root script with `echo` as the package manager.
+    fn run(name: &str, change_after_hashing: bool) -> std::process::Output {
+        let dir = std::env::temp_dir()
+            .join(format!("terminus-install-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let package = dir.join("terminus.deb");
+        std::fs::write(&package, "genuine").unwrap();
+        let hash = format!("{:x}", sha2::Sha256::digest("genuine"));
+        if change_after_hashing {
+            std::fs::write(&package, "swapped").unwrap();
+        }
+        let out = Command::new("sh")
+            .args(["-c", VERIFIED_INSTALL, "terminus-install"])
+            .arg(&package)
+            .args([&hash, "/bin/echo"])
+            .output()
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        out
+    }
+
+    #[test]
+    fn a_package_changed_after_verification_is_not_installed() {
+        let out = run("swapped", true);
+        assert!(!out.status.success());
+        assert!(out.stdout.is_empty(), "the package manager ran");
+    }
+
+    #[test]
+    fn the_genuine_package_is_installed_from_a_private_copy() {
+        let out = run("genuine", false);
+        assert!(out.status.success(), "{out:?}");
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(said.starts_with("install -y /"), "{said}");
+        assert!(said.trim().ends_with("/terminus.deb"), "{said}");
+        assert!(!said.contains("terminus-install-genuine"), "{said}");
     }
 }

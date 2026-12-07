@@ -766,8 +766,9 @@ impl Worker {
                     true,
                 );
                 let dir = dirs::download_dir().unwrap_or_else(std::env::temp_dir);
-                let path = match client.download_verified(&release, &asset, &dir) {
-                    Ok(path) => path,
+                let download = client.download_for_install(&release, &asset, &dir);
+                let (path, hash) = match download {
+                    Ok(downloaded) => downloaded,
                     Err(err) => {
                         return self.emit(UpdateState::Failed(err.to_string()), true)
                     }
@@ -778,7 +779,8 @@ impl Worker {
                     },
                     true,
                 );
-                let result = terminus_update::run_install(&manager.install_argv(&path));
+                let argv = manager.verified_install_argv(&path, &hash);
+                let result = terminus_update::run_install(&argv);
                 let outcome = package_outcome(&version, manager, &path, result);
                 self.installed = matches!(outcome, UpdateState::ReadyToRestart { .. });
                 self.emit(outcome, true);
