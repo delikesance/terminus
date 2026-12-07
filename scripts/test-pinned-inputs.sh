@@ -14,6 +14,12 @@ loose="$(grep -HnE '^\s*(- )?uses:' .github/workflows/*.yml |
     grep -vE 'uses: +\./|@[0-9a-f]{40}( |$)')"
 [[ -z "$loose" ]] || report "actions not pinned to a commit" "$loose"
 
+# flakehub-push downloads the program it runs, from `main` unless told which.
+sha="$(grep -ohE 'flakehub-push@[0-9a-f]{40}' .github/workflows/*.yml | cut -d@ -f2)"
+if [[ -n "$sha" ]] && ! grep -qE "source-revision: $sha\b" .github/workflows/flakehub.yml; then
+    report "flakehub-push runs an unpinned binary" "set source-revision: $sha"
+fi
+
 # Container images: a digest.
 loose="$(grep -HnE '^FROM |IMAGE:-' misc/*.Dockerfile scripts/release.sh |
     grep -v '@sha256:[0-9a-f]\{64\}')"

@@ -26,5 +26,7 @@ jobs:
 
       - uses: DeterminateSystems/flakehub-push@e001ee821cdb763ef120c01f1048bfb2f938bb9c # v7
         with:
+          # The program the action downloads and runs, same commit as above.
+          source-revision: e001ee821cdb763ef120c01f1048bfb2f938bb9c
           visibility: public
           tag: ${{ github.ref_name }}
