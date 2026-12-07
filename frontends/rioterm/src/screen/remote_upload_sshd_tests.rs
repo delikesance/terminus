@@ -4,7 +4,7 @@
 use super::{upload_file, RemoteOs, SshUpload};
 use std::fs;
 use std::io::Cursor;
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -57,10 +57,43 @@ fn keygen(ssh_keygen: &Path, key: &Path) {
     assert!(status.success(), "ssh-keygen failed for {}", key.display());
 }
 
-fn wait_until_listening(port: u16) {
+/// Run an `sshd` for the files in `dir` on `port`. `None` when it could not
+/// bind: something connecting to the port would not tell, as another test's
+/// server may be the one answering.
+fn spawn_sshd(sshd: &Path, dir: &Path, port: u16) -> Option<Child> {
+    let config = dir.join(format!("sshd_config.{port}"));
+    fs::write(
+        &config,
+        format!(
+            "Port {port}\nListenAddress 127.0.0.1\nHostKey {}\nPidFile {}\n\
+             AuthorizedKeysFile {}\nPubkeyAuthentication yes\nPasswordAuthentication no\n\
+             KbdInteractiveAuthentication no\nUsePAM no\nStrictModes no\n",
+            dir.join("host_key").display(),
+            dir.join("sshd.pid").display(),
+            dir.join("authorized_keys").display(),
+        ),
+    )
+    .expect("write sshd_config");
+    let log_path = dir.join(format!("sshd.{port}.log"));
+    let log = fs::File::create(&log_path).expect("create sshd log");
+    let mut child = Command::new(sshd)
+        .args(["-D", "-e", "-f"])
+        .arg(&config)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(log)
+        .spawn()
+        .expect("spawn sshd");
     let deadline = Instant::now() + Duration::from_secs(10);
-    while TcpStream::connect(("127.0.0.1", port)).is_err() {
-        assert!(Instant::now() < deadline, "sshd did not start listening");
+    loop {
+        let said = fs::read_to_string(&log_path).unwrap_or_default();
+        if said.contains("Server listening on") {
+            return Some(child);
+        }
+        if child.try_wait().expect("poll sshd").is_some() {
+            return None;
+        }
+        assert!(Instant::now() < deadline, "sshd did not start: {said}");
         std::thread::sleep(Duration::from_millis(50));
     }
 }
@@ -76,30 +109,12 @@ fn start_sshd(sshd: &Path, ssh_keygen: &Path, tag: &str, name: &str) -> Sshd {
     keygen(ssh_keygen, &client_key);
     fs::copy(dir.join("client_key.pub"), dir.join("authorized_keys"))
         .expect("authorize key");
-    let port = free_port();
-    let config = dir.join("sshd_config");
-    fs::write(
-        &config,
-        format!(
-            "Port {port}\nListenAddress 127.0.0.1\nHostKey {}\nPidFile {}\n\
-             AuthorizedKeysFile {}\nPubkeyAuthentication yes\nPasswordAuthentication no\n\
-             KbdInteractiveAuthentication no\nUsePAM no\nStrictModes no\n",
-            host_key.display(),
-            dir.join("sshd.pid").display(),
-            dir.join("authorized_keys").display(),
-        ),
-    )
-    .expect("write sshd_config");
-    let log = fs::File::create(dir.join("sshd.log")).expect("create sshd log");
-    let child = Command::new(sshd)
-        .args(["-D", "-e", "-f"])
-        .arg(&config)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(log)
-        .spawn()
-        .expect("spawn sshd");
-    wait_until_listening(port);
+    let (child, port) = (0..5)
+        .find_map(|_| {
+            let port = free_port();
+            spawn_sshd(sshd, &dir, port).map(|child| (child, port))
+        })
+        .expect("sshd could not bind a port");
     Sshd {
         child,
         dir,
@@ -242,4 +257,23 @@ fn upload_with_a_wrong_key_reports_ssh_stderr() {
 
     assert!(err.contains("Permission denied"), "stderr was: {err}");
     assert!(!err.contains("Broken pipe"), "stderr was: {err}");
+}
+
+/// Another test may take the port first: its server answers there, so only our
+/// own `sshd` saying it listens counts.
+#[test]
+fn a_port_someone_else_holds_is_not_taken_for_our_sshd() {
+    let (Some(sshd), Some(ssh_keygen)) = (find_binary("sshd"), find_binary("ssh-keygen"))
+    else {
+        eprintln!("skipping: sshd or ssh-keygen not found");
+        return;
+    };
+    let holder = TcpListener::bind("127.0.0.1:0").expect("hold a port");
+    let port = holder.local_addr().expect("held port").port();
+    let name = format!("terminus-drop-taken-{}.txt", std::process::id());
+    let server = start_sshd(&sshd, &ssh_keygen, "taken", &name);
+    assert!(
+        spawn_sshd(&sshd, &server.dir, port).is_none(),
+        "claimed a port that is taken"
+    );
 }
