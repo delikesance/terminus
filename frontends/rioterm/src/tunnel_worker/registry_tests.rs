@@ -133,3 +133,28 @@ fn the_registry_reports_uptime_until_the_stop() {
     r.stop("a");
     assert_eq!(r.uptime("a"), None);
 }
+
+/// Something else may hold the pipe open (`ProxyCommand`): the UI thread
+/// polls, so it must not wait for the end of it.
+#[test]
+fn polling_an_exited_tunnel_never_waits_for_its_output() {
+    let mut r = TunnelRegistry::new(Duration::from_secs(5));
+    r.start("a", sh("sleep 2 & echo 'Permission denied' >&2; exit 255"))
+        .unwrap();
+    let mut message = None;
+    assert!(wait_for(|| {
+        let polled = std::time::Instant::now();
+        let events = r.poll();
+        let took = polled.elapsed();
+        assert!(took < Duration::from_millis(100), "poll took {took:?}");
+        for e in events {
+            if let TunnelEvent::Exited { message: m, .. } = e {
+                message = Some(m);
+            }
+        }
+        message.is_some()
+    }));
+    let message = message.unwrap();
+    assert!(message.contains("Authentication failed"), "{message}");
+    assert!(!r.is_active("a"));
+}

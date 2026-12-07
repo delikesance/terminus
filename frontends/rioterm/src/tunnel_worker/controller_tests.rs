@@ -335,3 +335,36 @@ fn stopping_a_name_shared_by_idle_tunnels_of_two_machines_is_a_no_op() {
     }
     assert_eq!(c.stop_tunnel("db"), Ok(()));
 }
+
+/// An exit whose output is still in flight is reported by a later tick, even
+/// when its machine is not on screen: something has to wake the window.
+#[test]
+fn a_deferred_exit_wakes_the_window_for_a_machine_off_screen() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let w = wakes.clone();
+    let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+        w.fetch_add(1, Ordering::SeqCst);
+    });
+    let mut c = TunnelController::spawn(dir("deferred"), Some(wake))
+        .with_settle(Duration::from_secs(5));
+    c.select_machine(&uuid::Uuid::new_v4().to_string(), "prod");
+    c.save(&draft("db", 5432));
+    assert!(pump(&mut c, |c| c.state().items.len() == 1));
+    c.start_tunnel("db", &mut |_| Ok(sh("sleep 3 & exit 255")))
+        .unwrap();
+    c.select_machine(&uuid::Uuid::new_v4().to_string(), "other");
+    assert!(pump(&mut c, |c| c.state().items.is_empty()));
+    std::thread::sleep(Duration::from_millis(100));
+    // The tick that first sees the exit.
+    c.tick();
+    let before = wakes.load(Ordering::SeqCst);
+    let end = Instant::now() + Duration::from_millis(2000);
+    while Instant::now() < end && wakes.load(Ordering::SeqCst) == before {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        wakes.load(Ordering::SeqCst) > before,
+        "nothing would tick again"
+    );
+}
