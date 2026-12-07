@@ -165,6 +165,18 @@ pub(super) async fn read_table(
     Ok(out)
 }
 
+type Query<'q> = sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments<'q>>;
+
+fn bind_value<'q>(query: Query<'q>, value: &SqlValue) -> Query<'q> {
+    match value {
+        SqlValue::Null => query.bind(None::<String>),
+        SqlValue::Int(v) => query.bind(*v),
+        SqlValue::Real(v) => query.bind(*v),
+        SqlValue::Text(v) => query.bind(v.clone()),
+        SqlValue::Blob(v) => query.bind(v.clone()),
+    }
+}
+
 /// Copy every row of `table` that is newer in `from` (or missing in `to`).
 /// Returns `(copied, skipped)`. Ties and older rows are left alone, so the
 /// newest `updated_at` wins on both sides after a push + pull.
@@ -184,7 +196,18 @@ pub(super) async fn merge_table(
     }
     let source = read_table(from, table, &cols).await?;
     let target = read_table(to, table, &cols).await?;
+    write_newer(to, table, &cols, &source, &target).await
+}
 
+/// Write the rows of `source` that are newer than the snapshot `target` of
+/// `to`.
+async fn write_newer(
+    to: &SqlitePool,
+    table: &str,
+    cols: &[String],
+    source: &TableRows,
+    target: &TableRows,
+) -> Result<(u64, u64)> {
     let blanked: Vec<usize> = cols
         .iter()
         .enumerate()
@@ -200,10 +223,15 @@ pub(super) async fn merge_table(
         .map(|c| format!("{c} = excluded.{c}"))
         .collect::<Vec<_>>()
         .join(", ");
-    let sql = format!(
-        "INSERT INTO {table} ({}) VALUES ({placeholders}) ON CONFLICT(id) DO UPDATE SET {updates}",
+    // The snapshot may be stale by now: only replace a row that still has the
+    // timestamp it was compared with, and never one that appeared since.
+    let insert = format!(
+        "INSERT INTO {table} ({}) VALUES ({placeholders}) ON CONFLICT(id) DO",
         quoted.join(", ")
     );
+    let add = format!("{insert} NOTHING");
+    let ts_idx = cols.iter().position(|c| c == "updated_at");
+    let replace = format!("{insert} UPDATE SET {updates} WHERE {table}.updated_at IS ?");
 
     let mut copied = 0;
     let mut skipped = 0;
@@ -211,8 +239,9 @@ pub(super) async fn merge_table(
         .begin()
         .await
         .map_err(|e| Error::DatabaseError(e.to_string()))?;
-    for (id, (ts, values)) in &source {
-        let newer = match target.get(id) {
+    for (id, (ts, values)) in source {
+        let theirs = target.get(id);
+        let newer = match theirs {
             None => true,
             Some((theirs, _)) => match (ts, theirs) {
                 (Some(ours), Some(theirs)) => ours > theirs,
@@ -224,29 +253,35 @@ pub(super) async fn merge_table(
             skipped += 1;
             continue;
         }
-        let mut query = sqlx::query(&sql);
+        let seen = theirs.and_then(|(_, values)| ts_idx.and_then(|i| values.get(i)));
+        let mut query = sqlx::query(if seen.is_some() { &replace } else { &add });
         for (i, value) in values.iter().enumerate() {
             let value = if blanked.contains(&i) {
                 &SqlValue::Null
             } else {
                 value
             };
-            query = match value {
-                SqlValue::Null => query.bind(None::<String>),
-                SqlValue::Int(v) => query.bind(*v),
-                SqlValue::Real(v) => query.bind(*v),
-                SqlValue::Text(v) => query.bind(v.clone()),
-                SqlValue::Blob(v) => query.bind(v.clone()),
-            };
+            query = bind_value(query, value);
         }
-        query
+        if let Some(seen) = seen {
+            query = bind_value(query, seen);
+        }
+        let written = query
             .execute(&mut *tx)
             .await
-            .map_err(|e| Error::DatabaseError(format!("sync {table} row {id}: {e}")))?;
-        copied += 1;
+            .map_err(|e| Error::DatabaseError(format!("sync {table} row {id}: {e}")))?
+            .rows_affected();
+        if written == 0 {
+            skipped += 1;
+        } else {
+            copied += 1;
+        }
     }
     tx.commit()
         .await
         .map_err(|e| Error::DatabaseError(e.to_string()))?;
     Ok((copied, skipped))
 }
+
+#[cfg(test)]
+mod race_tests;
