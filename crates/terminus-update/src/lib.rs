@@ -29,7 +29,9 @@ use sha2::Digest;
 
 mod system;
 
-pub use system::{nix_profile_launcher, nix_upgrade_argv, run_install, PackageManager};
+pub use system::{
+    nix_profile_launcher, nix_upgrade_argv, run_install, PackageManager, CHANGED_PACKAGE,
+};
 
 /// GitHub Releases "latest" endpoint for Terminus.
 pub const DEFAULT_ENDPOINT: &str =
