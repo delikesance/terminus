@@ -4,7 +4,7 @@ use chacha20poly1305::aead::{Aead, KeyInit, OsRng};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
-use zeroize::ZeroizeOnDrop;
+use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use crate::error::{Error, Result};
 
@@ -353,11 +353,11 @@ pub fn create_with_key(passphrase: &str) -> Result<(VaultHeader, UnlockedVault)>
     Ok((header, vault))
 }
 
-fn derive_dek(passphrase: &str, salt: &[u8]) -> Result<Vec<u8>> {
+fn derive_dek(passphrase: &str, salt: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
     let params = Params::new(19_456, 2, 1, Some(DEK_LEN))
         .map_err(|e| Error::VaultError(format!("argon2 params: {e}")))?;
     let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
-    let mut dek = vec![0u8; DEK_LEN];
+    let mut dek = Zeroizing::new(vec![0u8; DEK_LEN]);
     argon2
         .hash_password_into(passphrase.as_bytes(), salt, &mut dek)
         .map_err(|e| Error::VaultError(format!("argon2 kdf: {e}")))?;
@@ -367,6 +367,14 @@ fn derive_dek(passphrase: &str, salt: &[u8]) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `create` and `unlock` drop their copy of the key: its type wipes it.
+    #[test]
+    fn the_derived_key_is_wiped_when_dropped() {
+        let key: zeroize::Zeroizing<Vec<u8>> =
+            derive_dek("passphrase", &[0; SALT_LEN]).unwrap();
+        assert_eq!(key.len(), DEK_LEN);
+    }
 
     #[test]
     fn host_password_roundtrip_and_never_leaks_plaintext() {
