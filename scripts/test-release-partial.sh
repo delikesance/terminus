@@ -32,6 +32,8 @@ case "$format" in deb) echo p >"$dist/terminus_1.2.3_amd64.deb" ;; rpm) echo p >
 STUB
 stub cargo <<'STUB'
 #!/bin/sh
+# A release builds exactly what Cargo.lock says.
+case " $* " in *" --locked "*) ;; *) echo "cargo ran without --locked" >&2; exit 1 ;; esac
 mkdir -p target/x86_64-pc-windows-msvc/release
 echo exe >target/x86_64-pc-windows-msvc/release/terminus.exe
 STUB
