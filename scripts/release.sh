@@ -245,7 +245,7 @@ if [[ "$LINUX_ONLY" == "0" ]]; then
         "$ROOT/target/linux-release/x86_64-unknown-linux-musl/release/terminus-walk" \
         "${CARGO_TARGET_DIR:-$ROOT/target}/x86_64-unknown-linux-musl/release/terminus-walk"
     TERMINUS_REQUIRE_WALK=1 \
-        cargo xwin build --release -p rioterm --target x86_64-pc-windows-msvc --features wgpu
+        cargo xwin build --locked --release -p rioterm --target x86_64-pc-windows-msvc --features wgpu
 
     WIN_BIN="$(find "$ROOT/target/x86_64-pc-windows-msvc/release" -maxdepth 1 -type f -name terminus.exe | head -1)"
     if [[ -z "$WIN_BIN" ]]; then

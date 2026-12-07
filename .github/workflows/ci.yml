@@ -47,6 +47,24 @@ jobs:
           bash scripts/test-release-partial.sh
           python3 scripts/test-linux-release.py
 
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      # Known advisories are listed in .cargo/audit.toml.
+      - name: Check dependencies for advisories
+        run: |
+          cargo install cargo-audit --version 0.23.0 --locked
+          cargo audit
+
   test:
     name: Build and test
     runs-on: ubuntu-24.04
