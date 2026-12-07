@@ -22,11 +22,17 @@ pub(super) async fn copy_file(from: &Path, to: &Path) -> std::io::Result<u64> {
         return tokio::fs::copy(from, to).await;
     }
     let temp = to.with_file_name(format!(".terminus-{}.part", uuid::Uuid::new_v4()));
-    let copied = match tokio::fs::copy(from, &temp).await {
-        Ok(copied) => tokio::fs::rename(&temp, to).await.map(|()| copied),
+    // Only a refused creation falls back: a copy that fails later (a mount
+    // refusing chmod, say) must not go on to write onto `to`.
+    match tokio::fs::File::create_new(&temp).await {
+        Ok(_) => {}
         Err(e) if e.kind() == ErrorKind::PermissionDenied => {
             return tokio::fs::copy(from, to).await;
         }
+        Err(e) => return Err(e),
+    }
+    let copied = match tokio::fs::copy(from, &temp).await {
+        Ok(copied) => tokio::fs::rename(&temp, to).await.map(|()| copied),
         Err(e) => Err(e),
     };
     if copied.is_err() {
@@ -68,6 +74,25 @@ mod tests {
 
         assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
         assert_eq!(std::fs::read_to_string(&real).unwrap(), "new");
+    }
+
+    #[tokio::test]
+    async fn a_folder_taking_no_new_file_is_written_in_place() {
+        let dir = Scratch::new().unwrap();
+        let from = dir.path().join("from");
+        let closed = dir.path().join("closed");
+        std::fs::write(&from, "new").unwrap();
+        std::fs::create_dir(&closed).unwrap();
+        std::fs::write(closed.join("to"), "old").unwrap();
+        let mode =
+            |m| std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(m));
+        mode(0o500).unwrap();
+
+        let copied = copy_file(&from, &closed.join("to")).await;
+
+        mode(0o700).unwrap();
+        assert_eq!(copied.unwrap(), 3);
+        assert_eq!(std::fs::read_to_string(closed.join("to")).unwrap(), "new");
     }
 
     #[test]
