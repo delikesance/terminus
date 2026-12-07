@@ -54,6 +54,7 @@ Options:
   --prerelease     Mark the GitHub release as pre-release
   --replace        Replace the files of an already-published release
   --no-bump        Do not bump the version past the latest git tag
+                   (a bump stops the run: commit and push it first)
   --title <title>  Release title (default: Terminus $TAG)
   --notes <text>   Release body; omit to auto-generate notes
   -h, --help       Show this help
@@ -89,8 +90,9 @@ auto_bump_version() {
     next="${latest%.*}.$(( ${latest##*.} + 1 ))"
     echo "release.sh: Cargo is at $VERSION, latest tag is v$latest: bumping to $next"
     sh misc/prepare-release.sh "$next"
-    VERSION="$next"
-    TAG="v$VERSION"
+    # Stop here: the release is cut from a commit, and this bump is not in one.
+    echo "release.sh: review and commit the bump, push it, then run again." >&2
+    exit 1
 }
 
 if [[ "$BUMP" == "1" && "$BUILD_ONLY" == "0" && "$REPLACE" == "0" ]]; then
@@ -113,6 +115,12 @@ if [[ "$BUILD_ONLY" == "0" && "$REPLACE" == "0" ]] && command -v gh >/dev/null 2
     echo "release.sh: $TAG is already published on $REPO." >&2
     echo "  Bump the version first:  misc/prepare-release.sh <next version>" >&2
     echo "  (or pass --replace to overwrite that release's files)" >&2
+    exit 1
+fi
+
+# The tag points at HEAD, so what gets built must be what is committed.
+if [[ "$BUILD_ONLY" == "0" && -n "$(git status --porcelain --untracked-files=no)" ]]; then
+    echo "release.sh: uncommitted changes; commit and push them first." >&2
     exit 1
 fi
 
