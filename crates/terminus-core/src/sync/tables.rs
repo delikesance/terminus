@@ -1,4 +1,5 @@
 use chrono::{DateTime, Utc};
+use sqlx::AssertSqlSafe;
 use sqlx::SqlitePool;
 
 use crate::error::{Error, Result};
@@ -121,7 +122,8 @@ pub(super) fn read_value(row: &sqlx::sqlite::SqliteRow, idx: usize) -> SqlValue 
 
 pub(super) async fn table_columns(pool: &SqlitePool, table: &str) -> Result<Vec<String>> {
     use sqlx::Row;
-    let rows = sqlx::query(&format!("PRAGMA table_info({table})"))
+    let rows = // `table` is one of ours (`PLAIN_TABLES`, `SECRET_TABLES`).
+    sqlx::query(AssertSqlSafe(format!("PRAGMA table_info({table})")))
         .fetch_all(pool)
         .await
         .map_err(|e| Error::DatabaseError(e.to_string()))?;
@@ -145,7 +147,8 @@ pub(super) async fn read_table(
         .map(|c| format!("\"{c}\""))
         .collect::<Vec<_>>()
         .join(", ");
-    let rows = sqlx::query(&format!("SELECT {list} FROM {table}"))
+    let rows = // `cols` exist in the local schema too: a remote database names none.
+    sqlx::query(AssertSqlSafe(format!("SELECT {list} FROM {table}")))
         .fetch_all(pool)
         .await
         .map_err(|e| Error::DatabaseError(e.to_string()))?;
@@ -165,7 +168,7 @@ pub(super) async fn read_table(
     Ok(out)
 }
 
-type Query<'q> = sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments<'q>>;
+type Query<'q> = sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments>;
 
 fn bind_value<'q>(query: Query<'q>, value: &SqlValue) -> Query<'q> {
     match value {
@@ -254,7 +257,11 @@ async fn write_newer(
             continue;
         }
         let seen = theirs.and_then(|(_, values)| ts_idx.and_then(|i| values.get(i)));
-        let mut query = sqlx::query(if seen.is_some() { &replace } else { &add });
+        let mut query = sqlx::query(AssertSqlSafe(if seen.is_some() {
+            replace.as_str()
+        } else {
+            add.as_str()
+        }));
         for (i, value) in values.iter().enumerate() {
             let value = if blanked.contains(&i) {
                 &SqlValue::Null

@@ -2,9 +2,6 @@
 # Only ever remove entries; a new advisory must fail CI.
 [advisories]
 ignore = [
-    "RUSTSEC-2026-0459", # libsqlite3-sys
-    "RUSTSEC-2023-0071", # rsa
-    "RUSTSEC-2024-0363", # sqlx
     # zip: all six need `extract`, `ZipStreamReader` or AES, none of which we
     # use. zip 9 reads `\` as a separator on Unix, which our archive check
     # does not: adapt it before upgrading.
